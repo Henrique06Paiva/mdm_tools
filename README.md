@@ -1,6 +1,6 @@
 # MDM Hub Tools — Documentação Técnica
 
-> **Versão:** 1.9.0 | **Stack:** React 19 + TypeScript 6 (`strict`) + Vite 8 (Rolldown) + Tailwind CSS v4 + Vitest 4
+> **Versão:** 2.0.0 | **Stack:** React 19 + TypeScript 6 (`strict`) + Vite 8 (Rolldown) + Tailwind CSS v4 + Vitest 4
 
 ---
 
@@ -95,4 +95,4 @@ VITE_FEEDBACK_ENDPOINT=
 
 ---
 
-_Documentação técnica atualizada — v1.9.0 — Amazonas Inovare Tecnologia._
+_Documentação técnica atualizada — v2.0.0 — Amazonas Inovare Tecnologia._

@@ -16,12 +16,53 @@ export interface ReleaseNote {
 
 export const releaseNotesData: ReleaseNote[] = [
   {
+    version: "v2.0.0",
+    date: "07 de Dezembro de 2026",
+    title:
+      "Blindagem de Segurança, Cancelamento Imediato de Lotes, Code Splitting e Acessibilidade WCAG 2.2",
+    summary:
+      "Marco arquitetural v2.0 com endurecimento de autenticação e isolamento multi-tenant, cancelamento imediato de operações em massa via AbortController, redução de 94% no bundle JS inicial com lazy-loading por rota (#/aba), paginação de tabelas pesadas, conformidade WCAG 2.2 AA e tipagem TypeScript strict com suíte expandida de testes e CI.",
+    isLatest: true,
+    changes: [
+      {
+        type: "fix",
+        description:
+          "Segurança e Autenticação: remoção definitiva de armazenamento de senhas no sessionStorage, validação proativa de expiração JWT, política fail-closed em restrições de perfil (isRoot) e isolamento multi-tenant no Histórico & Auditoria.",
+      },
+      {
+        type: "fix",
+        description:
+          "Parada Imediata em Lotes (AbortController): correção crítica do botão Parar em Deleção em Massa, Force Data e Busca de APKs, interrompendo requisições HTTP em andamento imediatamente sem reiniciar a fila.",
+      },
+      {
+        type: "feat",
+        description:
+          "Roteamento por URL e Code Splitting (Vite 8 Rolldown): sincronização de abas via hash (#/checker, #/deleter, etc.), proteção contra saída durante lotes ativos e redução do bundle inicial de 1.152 kB para ~69 kB.",
+      },
+      {
+        type: "feat",
+        description:
+          "Integridade de Chamados, Bugs e Cloner: upload de imagens de evidência direto para o Supabase Storage, campo datetime-local, proteção contra lost updates em comentários, validação prévia com download de Backup JSON e auditoria completa no Cloner.",
+      },
+      {
+        type: "improvement",
+        description:
+          "Performance e Arquitetura DRY: paginação local de 50 registros nas tabelas de Deleção, Force Data e Exportador, limite de concorrência no Checker, unificação do LogPanel e sistema de notificações Toast não bloqueantes.",
+      },
+      {
+        type: "improvement",
+        description:
+          "Acessibilidade WCAG 2.2, Mobile e Qualidade: menu móvel completo via React Portal com alvos de toque >= 44px, atalhos Alt+1..4 funcionais, healthcheck real do Gateway, TypeScript strict (0 erros de ESLint), 46 testes automatizados e pipeline GitHub Actions CI.",
+      },
+    ],
+  },
+  {
     version: "v1.9.0",
     date: "28 de Agosto de 2026",
     title: "Configuração do Framework de Testes Automatizados (Vitest + jsdom)",
     summary:
       "Instalação e configuração completa do ambiente de testes automatizados com Vitest, jsdom e React Testing Library, e implementação dos primeiros testes unitários de formatadores e testes de renderização de tabela.",
-    isLatest: true,
+    isLatest: false,
     changes: [
       {
         type: "feat",
