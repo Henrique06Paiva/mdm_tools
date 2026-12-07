@@ -1,41 +1,47 @@
-import { supabase } from "../supabase";
+import { supabase, isSupabaseConfigured } from "../supabase";
+import { api } from "../api";
 
 export async function uploadReport(
   toolType: string,
   corporationId: string,
-  filterApplied: any,
+  filterApplied: Record<string, unknown>,
   totalItems: number,
-  fileBlob: Blob
+  fileBlob: Blob,
 ): Promise<string | null> {
-  const envUrl = import.meta.env.VITE_SUPABASE_URL;
-  if (!envUrl || envUrl.includes("placeholder")) {
+  if (!isSupabaseConfigured()) {
     return null;
   }
 
   try {
-    const username = localStorage.getItem("mdm_username") || "Desconhecido";
-    const filename = `report_${toolType}_${new Date().getTime()}.xlsx`;
+    const username =
+      api.getUsername() ||
+      localStorage.getItem("mdm_username") ||
+      "Desconhecido";
+    const safeCorp = (corporationId || "NA").replace(/[^a-zA-Z0-9_-]/g, "");
+    const safeTool = toolType.replace(/[^a-zA-Z0-9_-]/g, "");
+    const filename = `report_${safeTool}_corp_${safeCorp}_${Date.now()}.xlsx`;
 
-    // 1. Upload to Supabase Storage
     const { error: storageError } = await supabase.storage
       .from("reports")
       .upload(filename, fileBlob, {
-        contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        contentType:
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         cacheControl: "3600",
-        upsert: false
+        upsert: false,
       });
 
     if (storageError) {
-      console.warn("Erro ao fazer upload do relatório no Storage:", storageError.message);
+      console.warn(
+        "Erro ao fazer upload do relatório no Storage:",
+        storageError.message,
+      );
       return null;
     }
 
-    // 2. Get Public URL
-    const { data: { publicUrl } } = supabase.storage
-      .from("reports")
-      .getPublicUrl(filename);
+    const {
+      data: { publicUrl },
+    } = supabase.storage.from("reports").getPublicUrl(filename);
 
-    // 3. Insert report record
     const { error: dbError } = await supabase.from("reports").insert([
       {
         username,
@@ -48,7 +54,10 @@ export async function uploadReport(
     ]);
 
     if (dbError) {
-      console.warn("Erro ao salvar registro de relatório no Banco:", dbError.message);
+      console.warn(
+        "Erro ao salvar registro de relatório no Banco:",
+        dbError.message,
+      );
     }
 
     return publicUrl;

@@ -24,3 +24,8 @@ dist-ssr
 *.sw?
 .env
 .vercel
+
+# Scratch & temporary dumps
+scratch/
+temp_*.json
+*.tmp.json

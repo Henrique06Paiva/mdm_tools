@@ -1,20 +1,42 @@
-import { supabase } from "../supabase";
+import { supabase, isSupabaseConfigured } from "../supabase";
+import { api } from "../api";
+
+const MAX_AUDIT_ROWS_SAMPLE = 100;
+
+function sanitizeAuditPayload(
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!Array.isArray(payload.rows)) {
+    return payload;
+  }
+  const totalRows = payload.rows.length;
+  if (totalRows <= MAX_AUDIT_ROWS_SAMPLE) {
+    return payload;
+  }
+  return {
+    ...payload,
+    rows: payload.rows.slice(0, MAX_AUDIT_ROWS_SAMPLE),
+    rowsTruncated: true,
+    totalRecordedRows: totalRows,
+  };
+}
 
 export async function logAudit(
   actionType: string,
   corporationId: string,
-  payload: any,
-  status: "SUCCESS" | "FAILED" = "SUCCESS"
-) {
-  const envUrl = import.meta.env.VITE_SUPABASE_URL;
-  if (!envUrl || envUrl.includes("placeholder")) {
+  payload: Record<string, unknown>,
+  status: "SUCCESS" | "FAILED" = "SUCCESS",
+): Promise<void> {
+  if (!isSupabaseConfigured()) {
     return;
   }
 
   try {
-    const username = localStorage.getItem("mdm_username") || "Desconhecido";
-    
-    // Obter dados básicos de IP e resolução do dispositivo se disponível
+    const username =
+      api.getUsername() ||
+      localStorage.getItem("mdm_username") ||
+      "Desconhecido";
+
     const screenResolution = `${window.innerWidth}x${window.innerHeight}`;
     const userAgent = navigator.userAgent;
 
@@ -22,18 +44,21 @@ export async function logAudit(
       {
         username,
         action_type: actionType,
-        corporation_id: corporationId,
-        payload,
+        corporation_id: corporationId || "N/A",
+        payload: sanitizeAuditPayload(payload),
         status,
         device_info: {
           resolution: screenResolution,
-          userAgent: userAgent
-        }
+          userAgent,
+        },
       },
     ]);
 
     if (error) {
-      console.warn("Erro ao salvar log de auditoria no Supabase:", error.message);
+      console.warn(
+        "Erro ao salvar log de auditoria no Supabase:",
+        error.message,
+      );
     }
   } catch (err) {
     console.warn("Erro ao executar logAudit:", err);

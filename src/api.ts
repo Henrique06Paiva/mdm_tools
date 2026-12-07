@@ -4,39 +4,120 @@ export const CONFIG = {
   TENANT: import.meta.env.VITE_API_TENANT || "portal",
 };
 
-class ApiService {
+export interface JwtUserPayload {
+  sub?: string;
+  username?: string;
+  corporationId?: number;
+  companyId?: number;
+  subsidiaryId?: number;
+  corporationWithFullAccess?: number[];
+  companiesWithFullAccess?: number[];
+  companyIds?: number[];
+  subsidiaryIds?: number[];
+  isRootUser?: boolean;
+  isCorpUser?: boolean;
+  isCompanyUser?: boolean;
+  iat?: number;
+  exp?: number;
+  [key: string]: unknown;
+}
+
+export interface UserRestrictions {
+  corpDisabled: boolean;
+  companyDisabled: boolean;
+  subsidiaryDisabled: boolean;
+  defaultCorpId: string;
+  defaultCompanyId: string;
+  defaultSubsidiaryId: string;
+  allowedCorps: number[];
+  allowedCompanies: number[];
+  allowedSubsidiaries: number[];
+  isRoot: boolean;
+  isCorp: boolean;
+  isCompany: boolean;
+}
+
+export class ApiHttpError extends Error {
+  readonly status: number;
+  readonly retryable: boolean;
+
+  constructor(message: string, status: number, retryable = false) {
+    super(message);
+    this.name = "ApiHttpError";
+    this.status = status;
+    this.retryable = retryable;
+  }
+}
+
+function isAbortError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as { name?: string; message?: string };
+  return err.name === "AbortError" || err.message === "ABORTED";
+}
+
+export function parseJwt(token: string): JwtUserPayload | null {
+  try {
+    const parts = token.split(".");
+    if (parts.length < 2 || !parts[1]) return null;
+    const base64Url = parts[1];
+    const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(
+      base64.length + ((4 - (base64.length % 4)) % 4),
+      "=",
+    );
+    const jsonPayload = decodeURIComponent(
+      window
+        .atob(padded)
+        .split("")
+        .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
+        .join(""),
+    );
+    const parsed: unknown = JSON.parse(jsonPayload);
+    return parsed && typeof parsed === "object"
+      ? (parsed as JwtUserPayload)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export class ApiService {
   private token: string | null = localStorage.getItem("mdm_token");
-  private username: string | null = localStorage.getItem("mdm_username") || sessionStorage.getItem("mdm_username");
-  private password: string | null = sessionStorage.getItem("mdm_password");
-  private tokenPromise: Promise<boolean> | null = null;
+  private username: string | null =
+    localStorage.getItem("mdm_username") ||
+    sessionStorage.getItem("mdm_username");
   private onUnauthorizedCallback: (() => void) | null = null;
   private sessionRecoveryPromise: Promise<boolean> | null = null;
   private resolveSessionRecovery: ((success: boolean) => void) | null = null;
   private onSessionExpiredCallback: (() => void) | null = null;
 
-  registerOnUnauthorized(callback: () => void) {
+  constructor() {
+    // Limpa qualquer resíduo legado de senha que versões anteriores salvavam no sessionStorage
+    try {
+      sessionStorage.removeItem("mdm_password");
+    } catch {
+      // Ignora ambientes restritos sem sessionStorage
+    }
+  }
+
+  registerOnUnauthorized(callback: () => void): void {
     this.onUnauthorizedCallback = callback;
   }
 
-  registerOnSessionExpired(callback: () => void) {
+  registerOnSessionExpired(callback: () => void): void {
     this.onSessionExpiredCallback = callback;
   }
 
-  resolveSessionExpired(success: boolean) {
-    console.log("[ApiService] resolveSessionExpired called with:", success);
+  resolveSessionExpired(success: boolean): void {
     if (this.resolveSessionRecovery) {
-      console.log("[ApiService] Resolving sessionRecoveryPromise with:", success);
       this.resolveSessionRecovery(success);
       this.sessionRecoveryPromise = null;
       this.resolveSessionRecovery = null;
-    } else {
-      console.warn("[ApiService] resolveSessionRecovery is null! Promise was not resolved.");
     }
   }
 
   async login(username: string, password: string): Promise<boolean> {
     try {
-      console.log("[ApiService] Logging in user:", username);
       const response = await fetch(
         `${CONFIG.BASE_URL}/api-acl/authentication/login`,
         {
@@ -54,73 +135,31 @@ class ApiService {
       );
 
       if (response.ok) {
-        const data = await response.json();
+        const data = (await response.json()) as {
+          access_token?: string;
+          token?: string;
+        };
         const token = data.access_token ?? data.token;
         if (token) {
-          console.log("[ApiService] Login successful, token obtained.");
           this.token = token;
           this.username = username;
-          this.password = password;
           localStorage.setItem("mdm_token", token);
           localStorage.setItem("mdm_username", username);
           sessionStorage.setItem("mdm_username", username);
-          sessionStorage.setItem("mdm_password", password);
+          sessionStorage.removeItem("mdm_password");
           return true;
         }
       }
-      console.warn("[ApiService] Login failed, response status:", response.status);
       return false;
     } catch (error) {
-      console.error("Login error:", error);
-      return false;
-    }
-  }
-
-  async performLogin(): Promise<boolean> {
-    if (!this.username || !this.password) {
-      return false;
-    }
-    try {
-      console.log("[ApiService] Performing silent login for user:", this.username);
-      const response = await fetch(
-        `${CONFIG.BASE_URL}/api-acl/authentication/login`,
-        {
-          method: "POST",
-          headers: {
-            accept: "application/json, text/plain, */*",
-            "content-type": "application/json",
-            "x-tenant-code": CONFIG.TENANT,
-          },
-          body: JSON.stringify({
-            username: this.username,
-            password: this.password,
-          }),
-        },
-      );
-
-      if (response.ok) {
-        const data = await response.json();
-        const token = data.access_token ?? data.token;
-        if (token) {
-          console.log("[ApiService] Silent login successful.");
-          this.token = token;
-          localStorage.setItem("mdm_token", token);
-          return true;
-        }
-      }
-      console.warn("[ApiService] Silent login failed, response status:", response.status);
-      return false;
-    } catch (error) {
-      console.error("Silent auto-login error:", error);
+      console.error("Erro na autenticação:", error);
       return false;
     }
   }
 
   logout(): void {
-    console.log("[ApiService] Logging out...");
     this.token = null;
     this.username = null;
-    this.password = null;
     localStorage.removeItem("mdm_token");
     localStorage.removeItem("mdm_username");
     sessionStorage.removeItem("mdm_username");
@@ -131,15 +170,21 @@ class ApiService {
     }
   }
 
-  async fetch(
+  async fetch<T = unknown>(
     url: string,
     options: RequestInit = {},
     retries = 3,
-    backoff = 1000,
-  ): Promise<unknown> {
+    initialBackoff = 1000,
+  ): Promise<T> {
     let attempts = 0;
+    let backoff = initialBackoff;
     let hasAttemptedAuth = false;
+
     while (attempts < retries) {
+      if (options.signal?.aborted) {
+        throw new DOMException("Operação cancelada pelo usuário", "AbortError");
+      }
+
       try {
         const headers: Record<string, string> = {
           "x-tenant-code": CONFIG.TENANT,
@@ -151,66 +196,44 @@ class ApiService {
           headers["authorization"] = `Bearer ${this.token}`;
         }
 
-        console.log(`[ApiService] Fetching URL: ${url}`);
         const response = await fetch(url, { ...options, headers });
-        console.log(`[ApiService] URL ${url} returned status: ${response.status}`);
 
         if (response.status === 401) {
-          console.warn("[ApiService] Got 401 Unauthorized status.");
-          
           if (hasAttemptedAuth) {
-            console.error("[ApiService] Already attempted authentication recovery for this request, but got 401 again. Failing.");
             this.logout();
             throw new Error("UNAUTHORIZED_EXPIRED");
           }
           hasAttemptedAuth = true;
 
-          // 1. Tenta login silencioso se tiver as credenciais no sessionStorage
-          if (this.username && this.password) {
-            console.log("[ApiService] Credentials available, trying silent login first...");
-            if (!this.tokenPromise) {
-              this.tokenPromise = this.performLogin();
-            }
-            const refreshed = await this.tokenPromise;
-            this.tokenPromise = null;
-            console.log("[ApiService] Silent login result:", refreshed);
-
-            if (refreshed) {
-              continue;
-            }
-          }
-
-          // 2. Tenta reautenticar manualmente exibindo o modal
           if (!this.sessionRecoveryPromise) {
-            console.log("[ApiService] Creating new session recovery promise...");
             this.sessionRecoveryPromise = new Promise<boolean>((resolve) => {
               this.resolveSessionRecovery = resolve;
             });
             if (this.onSessionExpiredCallback) {
-              console.log("[ApiService] Triggering session expired callback (show modal)...");
               this.onSessionExpiredCallback();
             } else {
-              console.warn("[ApiService] No session expired callback registered, logging out.");
               this.logout();
               throw new Error("UNAUTHORIZED_EXPIRED");
             }
-          } else {
-            console.log("[ApiService] Session recovery promise already exists. Waiting on it...");
           }
 
           const recovered = await this.sessionRecoveryPromise;
-          console.log("[ApiService] sessionRecoveryPromise resolved, recovered status:", recovered);
           if (recovered) {
-            console.log("[ApiService] Session recovered. Retrying the request...");
             continue;
-          } else {
-            console.warn("[ApiService] Session not recovered. Logging out.");
-            this.logout();
-            throw new Error("UNAUTHORIZED_EXPIRED");
           }
+          this.logout();
+          throw new Error("UNAUTHORIZED_EXPIRED");
         }
 
         if (response.status === 429) {
+          attempts++;
+          if (attempts >= retries) {
+            throw new ApiHttpError(
+              "Limite de requisições excedido (HTTP 429)",
+              429,
+              true,
+            );
+          }
           await new Promise((res) => setTimeout(res, backoff));
           backoff *= 2;
           continue;
@@ -219,33 +242,84 @@ class ApiService {
         if (!response.ok) {
           let errorMsg = `HTTP ${response.status}`;
           try {
-            const errData: any = await response.json();
-            errorMsg = errData?.message ?? errData?.error ?? errorMsg;
+            const rawBody = await response.text();
+            if (rawBody) {
+              try {
+                const errData = JSON.parse(rawBody) as {
+                  message?: string | string[];
+                  error?: string;
+                };
+                if (Array.isArray(errData?.message)) {
+                  errorMsg = errData.message.join(", ");
+                } else {
+                  errorMsg = errData?.message ?? errData?.error ?? errorMsg;
+                }
+              } catch {
+                errorMsg = rawBody.slice(0, 150);
+              }
+            }
           } catch {
-            try {
-              const errText = await response.text();
-              if (errText) errorMsg = errText.slice(0, 150); // Limita tamanho da mensagem de texto puro
-            } catch {}
+            // Mantém mensagem padrão HTTP status
           }
-          throw new Error(errorMsg);
+
+          const retryable = response.status >= 500 || response.status === 408;
+          throw new ApiHttpError(errorMsg, response.status, retryable);
         }
-        return await response.json().catch(() => ({ ok: true }));
-      } catch (error: any) {
-        if (error.message === "UNAUTHORIZED_EXPIRED") {
+
+        const text = await response.text();
+        if (!text) {
+          return { ok: true } as T;
+        }
+        try {
+          return JSON.parse(text) as T;
+        } catch {
+          return { ok: true } as T;
+        }
+      } catch (error: unknown) {
+        if (isAbortError(error)) {
           throw error;
         }
+
+        if (
+          error instanceof Error &&
+          error.message === "UNAUTHORIZED_EXPIRED"
+        ) {
+          throw error;
+        }
+
+        // Não repete erros determinísticos do cliente (400, 403, 404, 409, 422...)
+        if (error instanceof ApiHttpError && !error.retryable) {
+          throw error;
+        }
+
         attempts++;
         if (attempts >= retries) {
-          throw new Error(`Falha após ${retries} tentativas`, { cause: error });
+          const baseMessage =
+            error instanceof Error ? error.message : String(error);
+          throw new Error(
+            `Falha após ${retries} tentativas: ${baseMessage}`,
+            { cause: error },
+          );
         }
         await new Promise((r) => setTimeout(r, backoff));
         backoff *= 2;
       }
     }
+
+    throw new Error("Falha inesperada na comunicação com a API");
   }
 
   hasToken(): boolean {
-    return !!this.token;
+    if (!this.token) return false;
+    const payload = parseJwt(this.token);
+    if (payload && typeof payload.exp === "number") {
+      // Margem de 10s para evitar usar token já expirado
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      if (payload.exp <= nowSeconds - 10) {
+        return false;
+      }
+    }
+    return true;
   }
 
   getUsername(): string | null {
@@ -256,24 +330,25 @@ class ApiService {
     return CONFIG.TENANT;
   }
 
-  getUserInfo(): any {
+  getUserInfo(): JwtUserPayload | null {
     if (!this.token) return null;
     return parseJwt(this.token);
   }
 
-  getRestrictions() {
+  getRestrictions(): UserRestrictions {
     const info = this.getUserInfo();
-    const res = {
-      corpDisabled: false,
-      companyDisabled: false,
-      subsidiaryDisabled: false,
+    // Fail-closed: sem token decodificável, nunca concede isRoot e bloqueia filtros sensíveis
+    const res: UserRestrictions = {
+      corpDisabled: true,
+      companyDisabled: true,
+      subsidiaryDisabled: true,
       defaultCorpId: "",
       defaultCompanyId: "",
       defaultSubsidiaryId: "",
-      allowedCorps: [] as number[],
-      allowedCompanies: [] as number[],
-      allowedSubsidiaries: [] as number[],
-      isRoot: true,
+      allowedCorps: [],
+      allowedCompanies: [],
+      allowedSubsidiaries: [],
+      isRoot: false,
       isCorp: false,
       isCompany: false,
     };
@@ -287,6 +362,9 @@ class ApiService {
     res.isRoot = isRoot;
     res.isCorp = isCorp;
     res.isCompany = isCompany;
+    res.corpDisabled = false;
+    res.companyDisabled = false;
+    res.subsidiaryDisabled = false;
 
     if (isRoot) {
       if (info.corporationId) res.defaultCorpId = String(info.corporationId);
@@ -294,38 +372,57 @@ class ApiService {
     }
 
     // 1. Corporation restriction
-    const allowedCorps = info.corporationWithFullAccess || (info.corporationId ? [info.corporationId] : []);
+    const allowedCorps =
+      info.corporationWithFullAccess &&
+      info.corporationWithFullAccess.length > 0
+        ? info.corporationWithFullAccess
+        : info.corporationId
+          ? [info.corporationId]
+          : [];
     res.allowedCorps = allowedCorps;
     if (info.corporationId) res.defaultCorpId = String(info.corporationId);
-    else if (allowedCorps.length > 0) res.defaultCorpId = String(allowedCorps[0]);
+    else if (allowedCorps.length > 0)
+      res.defaultCorpId = String(allowedCorps[0]);
     if (allowedCorps.length <= 1) {
       res.corpDisabled = true;
     }
 
     // 2. Company restriction
     if (isCorp) {
-      // Corporation users have optional company/subsidiary
       res.companyDisabled = false;
       res.subsidiaryDisabled = false;
     } else if (isCompany) {
-      res.corpDisabled = true; // fixed corp
-      const allowedComps = info.companyIds && info.companyIds.length > 0 ? info.companyIds : (info.companyId ? [info.companyId] : []);
+      res.corpDisabled = true;
+      const allowedComps =
+        info.companyIds && info.companyIds.length > 0
+          ? info.companyIds
+          : info.companyId
+            ? [info.companyId]
+            : [];
       res.allowedCompanies = allowedComps;
       if (info.companyId) res.defaultCompanyId = String(info.companyId);
-      else if (allowedComps.length > 0) res.defaultCompanyId = String(allowedComps[0]);
+      else if (allowedComps.length > 0)
+        res.defaultCompanyId = String(allowedComps[0]);
       if (allowedComps.length <= 1) {
         res.companyDisabled = true;
       }
     } else {
       // Subsidiary/Local user
-      res.corpDisabled = true; // fixed corp
-      res.companyDisabled = true; // fixed company
+      res.corpDisabled = true;
+      res.companyDisabled = true;
       if (info.companyId) res.defaultCompanyId = String(info.companyId);
 
-      const allowedSubs = info.subsidiaryIds && info.subsidiaryIds.length > 0 ? info.subsidiaryIds : (info.subsidiaryId ? [info.subsidiaryId] : []);
+      const allowedSubs =
+        info.subsidiaryIds && info.subsidiaryIds.length > 0
+          ? info.subsidiaryIds
+          : info.subsidiaryId
+            ? [info.subsidiaryId]
+            : [];
       res.allowedSubsidiaries = allowedSubs;
-      if (info.subsidiaryId) res.defaultSubsidiaryId = String(info.subsidiaryId);
-      else if (allowedSubs.length > 0) res.defaultSubsidiaryId = String(allowedSubs[0]);
+      if (info.subsidiaryId)
+        res.defaultSubsidiaryId = String(info.subsidiaryId);
+      else if (allowedSubs.length > 0)
+        res.defaultSubsidiaryId = String(allowedSubs[0]);
       if (allowedSubs.length <= 1) {
         res.subsidiaryDisabled = true;
       }
@@ -333,22 +430,22 @@ class ApiService {
 
     return res;
   }
-}
 
-function parseJwt(token: string) {
-  try {
-    const base64Url = token.split(".")[1];
-    const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
-    const jsonPayload = decodeURIComponent(
-      window.atob(base64)
-        .split("")
-        .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
-        .join("")
-    );
-    return JSON.parse(jsonPayload);
-  } catch (error) {
-    console.error("Erro ao decodificar JWT", error);
-    return null;
+  async checkGatewayHealth(signal?: AbortSignal): Promise<boolean> {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      const combinedSignal = signal ?? controller.signal;
+      const response = await fetch(CONFIG.BASE_URL, {
+        method: "HEAD",
+        mode: "no-cors",
+        signal: combinedSignal,
+      });
+      clearTimeout(timeoutId);
+      return response.type === "opaque" || response.ok || response.status < 500;
+    } catch {
+      return false;
+    }
   }
 }
 
