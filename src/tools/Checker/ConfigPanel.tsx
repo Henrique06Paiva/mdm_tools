@@ -23,8 +23,8 @@ interface ConfigPanelProps {
   serials: string[];
   columns: string[];
   selectedCol: number;
-  applyColumn: (data: any[], colIdx: number) => void;
-  rawData: any[];
+  applyColumn: (data: unknown[][], colIdx: number) => void;
+  rawData: unknown[][];
   searchSource: "filters" | "file";
   setSearchSource: (source: "filters" | "file") => void;
   corporationId: string;

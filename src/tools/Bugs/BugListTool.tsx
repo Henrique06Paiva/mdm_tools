@@ -21,7 +21,7 @@ import {
 import { Input } from "../../components/ui/input";
 import { Button } from "../../components/ui/button";
 import { ManualViewer } from "../../components/ManualViewer";
-import * as XLSX from "xlsx";
+import { exportRecordsToExcel } from "../../utils/xlsx";
 
 interface BugListToolProps {
   onGoToNewBug?: () => void;
@@ -109,12 +109,12 @@ export function BugListTool({
       "Criado Por": b.created_by,
     }));
 
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.json_to_sheet(dataToExport);
-    XLSX.utils.book_append_sheet(wb, ws, "Bugs Conhecidos");
-
     const dateStr = new Date().toISOString().slice(0, 10);
-    XLSX.writeFile(wb, `relatorio_bugs_conhecidos_mdm_${dateStr}.xlsx`);
+    void exportRecordsToExcel({
+      rows: dataToExport,
+      sheetName: "Bugs Conhecidos",
+      fileName: `relatorio_bugs_conhecidos_mdm_${dateStr}.xlsx`,
+    });
   };
 
   const handleSaveBug = async (id: string, payload: Partial<KnownBug>) => {

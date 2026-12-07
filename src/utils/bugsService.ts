@@ -1,6 +1,22 @@
 import { supabase } from "../supabase";
 import type { KnownBug, CreateBugPayload } from "../types/bugs";
 
+export function generateNextBugCode(existingBugs: KnownBug[] = []): string {
+  const currentYear = new Date().getFullYear();
+  const pattern = new RegExp(`^BUG-${currentYear}-(\\d+)$`, "i");
+
+  const seqNumbers = existingBugs
+    .map((bug) => {
+      const match = bug.bug_code?.match(pattern);
+      return match ? parseInt(match[1], 10) : null;
+    })
+    .filter((n): n is number => n !== null && !Number.isNaN(n));
+
+  const maxSeq = seqNumbers.length > 0 ? Math.max(...seqNumbers) : 0;
+  const nextSeq = maxSeq + 1;
+  return `BUG-${currentYear}-${String(nextSeq).padStart(3, "0")}`;
+}
+
 export async function fetchKnownBugs(): Promise<KnownBug[]> {
   const { data, error } = await supabase
     .from("known_bugs")
@@ -8,26 +24,43 @@ export async function fetchKnownBugs(): Promise<KnownBug[]> {
     .order("created_at", { ascending: false });
 
   if (error) {
-    console.error("Erro ao buscar conhecidos de bugs:", error);
+    console.error("Erro ao buscar catálogo de bugs:", error);
     throw error;
   }
-  return data || [];
+  return (data as KnownBug[]) || [];
 }
 
 export async function createKnownBug(
   payload: CreateBugPayload,
 ): Promise<KnownBug> {
-  const { data, error } = await supabase
-    .from("known_bugs")
-    .insert([payload])
-    .select()
-    .single();
+  // Retentativa automática caso outro analista gere o mesmo bug_code simultaneamente (23505 unique_violation)
+  let currentPayload = { ...payload };
 
-  if (error) {
-    console.error("Erro ao criar conhecido de bug:", error);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data, error } = await supabase
+      .from("known_bugs")
+      .insert([currentPayload])
+      .select()
+      .single();
+
+    if (!error && data) {
+      return data as KnownBug;
+    }
+
+    if (error && error.code === "23505" && attempt < 2) {
+      const freshBugs = await fetchKnownBugs();
+      currentPayload = {
+        ...currentPayload,
+        bug_code: generateNextBugCode(freshBugs),
+      };
+      continue;
+    }
+
+    console.error("Erro ao criar bug conhecido:", error);
     throw error;
   }
-  return data;
+
+  throw new Error("Não foi possível alocar um código único para o bug.");
 }
 
 export async function updateKnownBug(
@@ -45,21 +78,5 @@ export async function updateKnownBug(
     console.error("Erro ao atualizar bug:", error);
     throw error;
   }
-  return data;
-}
-
-export function generateNextBugCode(existingBugs: KnownBug[] = []): string {
-  const currentYear = new Date().getFullYear();
-  const pattern = new RegExp(`^BUG-${currentYear}-(\\d+)$`, "i");
-
-  const seqNumbers = existingBugs
-    .map((bug) => {
-      const match = bug.bug_code?.match(pattern);
-      return match ? parseInt(match[1], 10) : null;
-    })
-    .filter((n): n is number => n !== null && !isNaN(n));
-
-  const maxSeq = seqNumbers.length > 0 ? Math.max(...seqNumbers) : 0;
-  const nextSeq = maxSeq + 1;
-  return `BUG-${currentYear}-${String(nextSeq).padStart(3, "0")}`;
+  return data as KnownBug;
 }

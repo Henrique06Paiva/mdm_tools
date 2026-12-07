@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Play, Pause, Square, RotateCcw } from "lucide-react";
 import { api } from "../../api";
 import {
@@ -16,6 +17,7 @@ import {
   TableRow,
 } from "../../components/ui/table";
 import { Badge } from "../../components/ui/badge";
+import { LocalPaginationBar } from "../../components/shared/LocalPaginationBar";
 import type { TableRow as ForcerTableRow } from "./useForcer";
 
 interface ProgressPanelProps {
@@ -36,6 +38,8 @@ interface ProgressPanelProps {
   tableRows: ForcerTableRow[];
 }
 
+const ITEMS_PER_PAGE = 50;
+
 export function ProgressPanel({
   startProcess,
   resumeProcess,
@@ -48,14 +52,26 @@ export function ProgressPanel({
   stats,
   tableRows,
 }: ProgressPanelProps) {
+  const [uiPage, setUiPage] = useState(1);
+
+  const maxUiPage = Math.ceil(tableRows.length / ITEMS_PER_PAGE) || 1;
+  const currentUiPage = Math.min(uiPage, maxUiPage);
+  const startIndex = (currentUiPage - 1) * ITEMS_PER_PAGE;
+  const slicedRows = tableRows.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+
   const percentage =
     stats.total > 0
       ? Math.round(((stats.done + stats.fail + stats.skip) / stats.total) * 100)
       : 0;
 
+  const handleReset = () => {
+    resetProcess();
+    setUiPage(1);
+  };
+
   return (
     <Card className="mb-6 border-border/60 shadow-sm">
-      <CardHeader className="bg-muted/10 pb-4 border-b border-border/40 flex flex-row items-center justify-between">
+      <CardHeader className="bg-muted/10 pb-4 border-b border-border/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <CardTitle className="text-foreground flex items-center gap-2">
           Progresso do Envio
           {isProcessing && isPaused && (
@@ -69,14 +85,15 @@ export function ProgressPanel({
             </Badge>
           )}
         </CardTitle>
-        <div className="flex gap-3 items-center">
+        <div className="flex flex-wrap gap-2 items-center">
           {!isProcessing ? (
             <>
               {tableRows.length > 0 && (
                 <Button
+                  type="button"
                   size="sm"
                   variant="outline"
-                  onClick={resetProcess}
+                  onClick={handleReset}
                   className="border-border hover:bg-muted cursor-pointer"
                   aria-label="Limpar Histórico"
                 >
@@ -85,6 +102,7 @@ export function ProgressPanel({
                 </Button>
               )}
               <Button
+                type="button"
                 variant="default"
                 size="sm"
                 onClick={startProcess}
@@ -100,9 +118,10 @@ export function ProgressPanel({
             <>
               {isPaused ? (
                 <Button
+                  type="button"
                   size="sm"
                   onClick={resumeProcess}
-                  className="bg-green-600 hover:bg-green-700 text-white"
+                  className="bg-green-600 hover:bg-green-700 text-white cursor-pointer"
                   aria-label="Retomar Processo"
                 >
                   <Play size={14} className="sm:mr-2" />
@@ -110,9 +129,11 @@ export function ProgressPanel({
                 </Button>
               ) : (
                 <Button
+                  type="button"
                   size="sm"
                   variant="outline"
                   onClick={pauseProcess}
+                  className="cursor-pointer"
                   aria-label="Pausar Processo"
                 >
                   <Pause size={14} className="sm:mr-2" />
@@ -120,9 +141,11 @@ export function ProgressPanel({
                 </Button>
               )}
               <Button
+                type="button"
                 size="sm"
                 variant="destructive"
                 onClick={stopProcess}
+                className="cursor-pointer"
                 aria-label="Parar Processo"
               >
                 <Square size={14} className="sm:mr-2" />
@@ -175,9 +198,9 @@ export function ProgressPanel({
           />
         </div>
 
-        <div className="max-h-[400px] overflow-auto w-full max-w-full overflow-x-auto">
+        <div className="max-h-[400px] overflow-auto w-full max-w-full overflow-x-auto rounded-md border border-border/40">
           <Table>
-            <TableHeader className="sticky top-0 bg-muted/80 backdrop-blur-sm z-10">
+            <TableHeader className="sticky top-0 bg-muted/95 backdrop-blur-sm z-10">
               <TableRow>
                 <TableHead>Serial</TableHead>
                 <TableHead>Horário do Envio</TableHead>
@@ -186,7 +209,7 @@ export function ProgressPanel({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {tableRows.map((row, idx) => {
+              {slicedRows.map((row, idx) => {
                 const isErr = row.statusBadge === "badge-err";
                 const isWarn = row.statusBadge === "badge-warn";
                 const isSuccess = row.statusBadge === "badge-done";
@@ -200,11 +223,11 @@ export function ProgressPanel({
                 const statusLabel = isSuccess
                   ? "Enviado"
                   : isWarn
-                    ? "Pular"
+                    ? "Ignorado"
                     : "Erro";
 
                 return (
-                  <TableRow key={idx}>
+                  <TableRow key={`${row.serial}-${startIndex + idx}`}>
                     <TableCell className="font-mono">{row.serial}</TableCell>
                     <TableCell className="font-mono text-muted-foreground">
                       {row.time}
@@ -218,7 +241,7 @@ export function ProgressPanel({
                   </TableRow>
                 );
               })}
-              {tableRows.length === 0 && (
+              {slicedRows.length === 0 && (
                 <TableRow>
                   <TableCell
                     colSpan={4}
@@ -231,6 +254,13 @@ export function ProgressPanel({
             </TableBody>
           </Table>
         </div>
+
+        <LocalPaginationBar
+          totalItems={tableRows.length}
+          currentPage={currentUiPage}
+          itemsPerPage={ITEMS_PER_PAGE}
+          onPageChange={setUiPage}
+        />
       </CardContent>
     </Card>
   );

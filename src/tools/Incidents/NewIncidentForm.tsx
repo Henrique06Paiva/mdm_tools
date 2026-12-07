@@ -7,6 +7,7 @@ import {
   Link as LinkIcon,
   Trash2,
   CheckCircle2,
+  Loader2,
 } from "lucide-react";
 import {
   Card,
@@ -16,12 +17,25 @@ import {
 } from "../../components/ui/card";
 import { Input, Label } from "../../components/ui/input";
 import { Button } from "../../components/ui/button";
+import { api } from "../../api";
+import { uploadEvidenceImage } from "../../utils/evidences";
+import {
+  generateTicketNumber,
+  parseFlexibleReportDate,
+} from "../../utils/incidentsService";
+import { showToast } from "../../components/ui/toast";
 
 interface NewIncidentFormProps {
   knownBugs: KnownBug[];
   onSubmit: (payload: CreateIncidentPayload) => Promise<BugIncident | void>;
   isLoading?: boolean;
   onGoToBugsHub?: () => void;
+}
+
+function getCurrentLocalDateTime(): string {
+  const now = new Date();
+  const tzOffsetMs = now.getTimezoneOffset() * 60000;
+  return new Date(now.getTime() - tzOffsetMs).toISOString().slice(0, 16);
 }
 
 export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
@@ -31,17 +45,18 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
   onGoToBugsHub,
 }) => {
   const [title, setTitle] = useState("");
-  const [environment, setEnvironment] = useState("");
+  const [environment, setEnvironment] = useState("Produção");
   const [corporationId, setCorporationId] = useState("");
   const [corporationName, setCorporationName] = useState("");
   const [reporterContact, setReporterContact] = useState("");
-  const [reportedAt, setReportedAt] = useState("");
+  const [reportedAt, setReportedAt] = useState(getCurrentLocalDateTime);
   const [observedBehavior, setObservedBehavior] = useState("");
   const [expectedBehavior, setExpectedBehavior] = useState("");
   const [evidenceUrl, setEvidenceUrl] = useState("");
   const [evidenceUrls, setEvidenceUrls] = useState<string[]>([]);
   const [selectedBugId, setSelectedBugId] = useState<string>("");
   const [serialsText, setSerialsText] = useState("");
+  const [isUploadingEvidence, setIsUploadingEvidence] = useState(false);
 
   const [submitted, setSubmitted] = useState(false);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -67,7 +82,10 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
     const err = validateField(value);
     if (!err) return null;
     return (
-      <span className="text-[11px] text-destructive font-medium mt-1 block">
+      <span
+        role="alert"
+        className="text-[11px] text-destructive font-medium mt-1 block"
+      >
         {err}
       </span>
     );
@@ -91,23 +109,29 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
     setEvidenceUrls((prev) => prev.filter((_, i) => i !== index));
   };
 
+  const processImageFiles = async (files: File[]) => {
+    const imageFiles = files.filter((f) => f.type.startsWith("image/"));
+    if (imageFiles.length === 0) return;
+
+    setIsUploadingEvidence(true);
+    try {
+      const uploadedUrls = await Promise.all(
+        imageFiles.map((file) => uploadEvidenceImage(file)),
+      );
+      setEvidenceUrls((prev) => [...prev, ...uploadedUrls]);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : "Falha ao anexar imagem.";
+      showToast(msg, "error");
+    } finally {
+      setIsUploadingEvidence(false);
+    }
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    Array.from(files).forEach((file) => {
-      if (file.type.startsWith("image/")) {
-        const reader = new FileReader();
-        reader.onload = (event) => {
-          if (event.target?.result) {
-            setEvidenceUrls((prev) => [
-              ...prev,
-              event.target!.result as string,
-            ]);
-          }
-        };
-        reader.readAsDataURL(file);
-      }
-    });
+    void processImageFiles(Array.from(files));
     e.target.value = "";
   };
 
@@ -115,26 +139,21 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
     const items = e.clipboardData?.items;
     if (!items) return;
 
+    const pastedFiles: File[] = [];
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
-      if (item.type.indexOf("image") !== -1) {
-        e.preventDefault();
-        e.stopPropagation();
+      if (item.type.includes("image")) {
         const file = item.getAsFile();
         if (file) {
-          const reader = new FileReader();
-          reader.onload = (event) => {
-            if (event.target?.result) {
-              setEvidenceUrls((prev) => [
-                ...prev,
-                event.target!.result as string,
-              ]);
-            }
-          };
-          reader.readAsDataURL(file);
+          pastedFiles.push(file);
         }
-        break;
       }
+    }
+
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      void processImageFiles(pastedFiles);
     }
   };
 
@@ -160,45 +179,39 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
       return;
     }
 
-    const autoTicketNumber = `INC-${Math.floor(1000 + Math.random() * 9000)}`;
-
     const serials = serialsText
       .split("\n")
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
 
-    let parsedDate = reportedAt;
-    const dateObj = new Date(reportedAt);
-    if (!isNaN(dateObj.getTime())) {
-      parsedDate = dateObj.toISOString();
-    }
+    const operatorName = api.getUsername() || "Analista de Suporte";
 
     const payload: CreateIncidentPayload = {
       bug_id: selectedBugId || null,
-      ticket_number: autoTicketNumber,
+      ticket_number: generateTicketNumber(),
       title: title.trim(),
       environment: environment.trim(),
       corporation_id: corporationId.trim(),
       corporation_name: corporationName.trim() || corporationId.trim(),
       reporter_contact: reporterContact.trim() || "Não informado",
-      reported_at: parsedDate,
+      reported_at: parseFlexibleReportDate(reportedAt),
       observed_behavior: observedBehavior.trim(),
       expected_behavior: expectedBehavior.trim(),
       evidence_urls: evidenceUrls,
       affected_devices_count: serials.length > 0 ? serials.length : 1,
       affected_serials: serials,
-      created_by: "Analista de Suporte",
-      updated_by: "Analista de Suporte",
+      created_by: operatorName,
+      updated_by: operatorName,
     };
 
     await onSubmit(payload);
 
     setTitle("");
-    setEnvironment("");
+    setEnvironment("Produção");
     setCorporationId("");
     setCorporationName("");
     setReporterContact("");
-    setReportedAt("");
+    setReportedAt(getCurrentLocalDateTime());
     setObservedBehavior("");
     setExpectedBehavior("");
     setEvidenceUrls([]);
@@ -220,7 +233,11 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
       </CardHeader>
 
       <CardContent className="p-5">
-        <form onSubmit={handleSubmit} noValidate className="space-y-5">
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          noValidate
+          className="space-y-5"
+        >
           {/* Título do Chamado */}
           <div className="space-y-1.5">
             <Label htmlFor="inc-title" className="text-xs">
@@ -229,6 +246,9 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
             <Input
               id="inc-title"
               type="text"
+              aria-invalid={Boolean(
+                (submitted || touched.title) && validateField(title),
+              )}
               placeholder="Ex: Falha de sincronização de pacotes nos terminais"
               className={`h-10 text-sm font-sans ${getInputBorderClass("title", title)}`}
               value={title}
@@ -247,18 +267,21 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
               <Label htmlFor="inc-env" className="text-xs">
                 Ambiente *
               </Label>
-              <Input
+              <select
                 id="inc-env"
-                type="text"
-                placeholder="Ex: Produção"
-                className={`h-9 text-xs font-sans ${getInputBorderClass("environment", environment)}`}
+                className={`flex h-9 w-full rounded-lg border border-border bg-input px-3 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${getInputBorderClass("environment", environment)}`}
                 value={environment}
                 onChange={(e) => {
                   setEnvironment(e.target.value);
                   markTouched("environment");
                 }}
-                onBlur={() => markTouched("environment")}
-              />
+              >
+                <option value="Produção">Produção</option>
+                <option value="Homologação / Staging">
+                  Homologação / Staging
+                </option>
+                <option value="Desenvolvimento">Desenvolvimento</option>
+              </select>
               {renderFieldError("environment", environment)}
             </div>
 
@@ -268,8 +291,11 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
               </Label>
               <Input
                 id="inc-date"
-                type="text"
-                placeholder="Ex: 27/08/2026 14:30"
+                type="datetime-local"
+                aria-invalid={Boolean(
+                  (submitted || touched.reportedAt) &&
+                    validateField(reportedAt),
+                )}
                 className={`h-9 text-xs font-sans ${getInputBorderClass("reportedAt", reportedAt)}`}
                 value={reportedAt}
                 onChange={(e) => {
@@ -288,6 +314,10 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
               <Input
                 id="inc-corpid"
                 type="text"
+                aria-invalid={Boolean(
+                  (submitted || touched.corporationId) &&
+                    validateField(corporationId),
+                )}
                 placeholder="Ex: 102"
                 className={`h-9 text-xs font-sans ${getInputBorderClass("corporationId", corporationId)}`}
                 value={corporationId}
@@ -335,7 +365,10 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
           {/* Vínculo de Bug Conhecido (Deduplicação) */}
           <div className="space-y-1.5 p-3.5 bg-muted/20 border border-border/30 rounded-lg">
             <div className="flex items-center justify-between">
-              <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <Label
+                htmlFor="inc-bug-select"
+                className="text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+              >
                 Vincular ao Corpo Único do Bug
               </Label>
               {onGoToBugsHub && (
@@ -349,6 +382,7 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
               )}
             </div>
             <select
+              id="inc-bug-select"
               className="w-full bg-background border border-border/60 rounded-lg px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring text-foreground"
               value={selectedBugId}
               onChange={(e) => setSelectedBugId(e.target.value)}
@@ -367,11 +401,19 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
           {/* Comportamento Observado vs Esperado */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-rose-500">
+              <Label
+                htmlFor="inc-observed"
+                className="text-xs font-semibold text-rose-500"
+              >
                 Comportamento Observado (Erro/Falha) *
               </Label>
               <textarea
+                id="inc-observed"
                 rows={3}
+                aria-invalid={Boolean(
+                  (submitted || touched.observedBehavior) &&
+                    validateField(observedBehavior),
+                )}
                 placeholder="Descreva detalhadamente o erro observado..."
                 className={`w-full bg-input border border-border rounded-lg p-3 text-xs focus:outline-none focus:ring-2 focus:ring-ring resize-none ${getInputBorderClass(
                   "observedBehavior",
@@ -388,11 +430,19 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-emerald-500">
+              <Label
+                htmlFor="inc-expected"
+                className="text-xs font-semibold text-emerald-500"
+              >
                 Comportamento Esperado *
               </Label>
               <textarea
+                id="inc-expected"
                 rows={3}
+                aria-invalid={Boolean(
+                  (submitted || touched.expectedBehavior) &&
+                    validateField(expectedBehavior),
+                )}
                 placeholder="Descreva o comportamento correto esperado..."
                 className={`w-full bg-input border border-border rounded-lg p-3 text-xs focus:outline-none focus:ring-2 focus:ring-ring resize-none ${getInputBorderClass(
                   "expectedBehavior",
@@ -412,7 +462,7 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
           {/* Evidências e Seriais */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label className="text-xs">
+              <Label htmlFor="inc-evidence-url" className="text-xs">
                 Evidências (Print / Imagem / Link)
               </Label>
 
@@ -420,8 +470,9 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
                 onPaste={handlePaste}
                 className="border border-dashed border-border/60 rounded-lg p-3 bg-muted/10 space-y-2.5"
               >
-                <div className="flex gap-2">
+                <div className="flex flex-wrap sm:flex-nowrap gap-2">
                   <Input
+                    id="inc-evidence-url"
                     type="text"
                     placeholder="URL ou cole print (Ctrl+V)"
                     className="h-8 text-xs flex-1 font-sans"
@@ -442,11 +493,16 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={isUploadingEvidence}
                     onClick={() => fileInputRef.current?.click()}
                     className="h-8 text-xs cursor-pointer gap-1 px-2.5"
                   >
-                    <ImageIcon size={12} />
-                    Anexar
+                    {isUploadingEvidence ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <ImageIcon size={12} />
+                    )}
+                    {isUploadingEvidence ? "Enviando..." : "Anexar"}
                   </Button>
                   <input
                     type="file"
@@ -479,6 +535,7 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
                               />
                               <button
                                 type="button"
+                                aria-label={`Remover evidência ${i + 1}`}
                                 onClick={() => handleRemoveEvidence(i)}
                                 className="absolute top-1 right-1 bg-destructive text-destructive-foreground rounded-full p-0.5 shadow-md hover:opacity-90 cursor-pointer"
                                 title="Remover Imagem"
@@ -497,6 +554,7 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
                               </span>
                               <button
                                 type="button"
+                                aria-label={`Remover link de evidência ${i + 1}`}
                                 onClick={() => handleRemoveEvidence(i)}
                                 className="text-destructive font-bold ml-1 cursor-pointer shrink-0"
                               >
@@ -530,11 +588,11 @@ export const NewIncidentForm: React.FC<NewIncidentFormProps> = ({
           <div className="pt-2 flex justify-end">
             <Button
               type="submit"
-              disabled={isLoading}
+              disabled={isLoading || isUploadingEvidence}
               className="cursor-pointer gap-2 h-10 px-6 font-semibold"
             >
               <CheckCircle2 size={16} />
-              {isLoading ? "Registrando..." : "Novo"}
+              {isLoading ? "Registrando..." : "Registrar Chamado"}
             </Button>
           </div>
         </form>

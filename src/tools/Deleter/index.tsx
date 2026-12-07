@@ -3,7 +3,7 @@ import { Trash2 } from "lucide-react";
 import { useDeleter } from "./useDeleter";
 import { ConfigPanel } from "./ConfigPanel";
 import { ProgressPanel } from "./ProgressPanel";
-import { LogPanel } from "./LogPanel";
+import { LogPanel } from "../../components/shared/LogPanel";
 import { ManualViewer } from "../../components/ManualViewer";
 import { Button } from "../../components/ui/button";
 

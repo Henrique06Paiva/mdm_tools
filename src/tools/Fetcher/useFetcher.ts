@@ -1,8 +1,19 @@
-import { useState, useRef, useCallback } from "react";
-import * as XLSX from "xlsx";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { api, CONFIG } from "../../api";
 import { logAudit } from "../../utils/audit";
 import { uploadReport } from "../../utils/reports";
+import { setBatchActive } from "../../utils/batchTracker";
+import { exportRecordsToExcel } from "../../utils/xlsx";
+import {
+  extractPaginatedItems,
+  extractPaginationTotals,
+  extractEquipmentGroup,
+  extractEquipmentSerial,
+  formatEquipmentTelemetry,
+  isAbortError,
+  type RawEquipmentRecord,
+} from "../../utils/equipment";
+import { useOperationLogs } from "../../hooks/useOperationLogs";
 
 export interface ColumnConfig {
   id: string;
@@ -24,24 +35,6 @@ export interface TerminalRow {
   [key: string]: string | number;
 }
 
-export interface EquipmentItem {
-  id: string | number;
-  name?: string;
-  serial?: string;
-  serialNumber?: string;
-  imei?: string;
-  equipmentGroup?: unknown;
-  group?: unknown;
-  equipmentGroupName?: string;
-  groupName?: string;
-  grupo?: { name?: string };
-  powerOn?: boolean;
-  lastUpdate?: string | number | Date;
-  status?: number;
-  blocked?: boolean;
-  isBlocked?: boolean;
-}
-
 export interface DeviceDataResponse {
   updatedAt?: string;
   release?: string;
@@ -49,18 +42,6 @@ export interface DeviceDataResponse {
   screenHeight?: number;
   screenWidth?: number;
   language?: string;
-}
-
-export interface FetchResponse {
-  data?: EquipmentItem[];
-  items?: EquipmentItem[];
-  total?: number;
-  totalPages?: number;
-  meta?: {
-    totalItems?: number;
-    total?: number;
-    totalPages?: number;
-  };
 }
 
 const DEFAULT_COLUMNS: ColumnConfig[] = [
@@ -94,23 +75,25 @@ export function useFetcher() {
 
   const isPausedRef = useRef(false);
   const isProcessingRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const currentPageRef = useRef(1);
-  const logIdRef = useRef(0);
+  const processedCountRef = useRef(0);
 
   const [columns, setColumns] = useState<ColumnConfig[]>(() => {
     const saved = localStorage.getItem("mdm_fetcher_columns");
     if (saved) {
       try {
-        const parsed = JSON.parse(saved);
+        const parsed: unknown = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length === DEFAULT_COLUMNS.length) {
-          const parsedIds = parsed.map((c) => c.id);
+          const typed = parsed as ColumnConfig[];
+          const parsedIds = typed.map((c) => c.id);
           const hasAllIds = DEFAULT_COLUMNS.every((dc) =>
             parsedIds.includes(dc.id),
           );
-          if (hasAllIds) return parsed;
+          if (hasAllIds) return typed;
         }
       } catch {
-        // ignore
+        // Ignora configuração inválida
       }
     }
     return DEFAULT_COLUMNS;
@@ -142,11 +125,11 @@ export function useFetcher() {
   }, []);
 
   const columnsRef = useRef(columns);
-  columnsRef.current = columns;
+  useEffect(() => {
+    columnsRef.current = columns;
+  }, [columns]);
 
-  const [logs, setLogs] = useState<
-    { id: number; message: string; type: string; time: string }[]
-  >([]);
+  const { logs, addLog, clearLogs } = useOperationLogs();
 
   const [stats, setStats] = useState({
     totalItems: 0,
@@ -157,30 +140,26 @@ export function useFetcher() {
 
   const [tableRows, setTableRows] = useState<TerminalRow[]>([]);
 
-  const addLog = useCallback(
-    (message: string, type: "info" | "warn" | "err" | "ok" = "info") => {
-      setLogs((prev) => [
-        {
-          id: logIdRef.current++,
-          message,
-          type,
-          time: new Date().toLocaleTimeString(),
-        },
-        ...prev,
-      ]);
-    },
-    [],
-  );
+  useEffect(() => {
+    return () => {
+      isProcessingRef.current = false;
+      abortControllerRef.current?.abort();
+      setBatchActive("fetcher", false);
+    };
+  }, []);
 
   const runLoop = useCallback(
     async (corpId: string, compId?: string, subId?: string) => {
       const limit = 50;
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       while (true) {
-        if (!isProcessingRef.current) {
-          break;
-        }
-        if (isPausedRef.current) {
+        if (
+          !isProcessingRef.current ||
+          isPausedRef.current ||
+          controller.signal.aborted
+        ) {
           break;
         }
 
@@ -188,62 +167,49 @@ export function useFetcher() {
         addLog(`Consultando página ${page}...`, "info");
 
         try {
-          let url = `${CONFIG.BASE_URL}/api-eqp/equipment?page=${page}&limit=${limit}&corporationId=${corpId}`;
-          if (compId) url += `&companyId=${compId}`;
-          if (subId) url += `&subsidiaryId=${subId}`;
+          let url = `${CONFIG.BASE_URL}/api-eqp/equipment?page=${page}&limit=${limit}&corporationId=${encodeURIComponent(corpId)}`;
+          if (compId) url += `&companyId=${encodeURIComponent(compId)}`;
+          if (subId) url += `&subsidiaryId=${encodeURIComponent(subId)}`;
 
-          const response = (await api.fetch(url)) as FetchResponse;
+          const response = await api.fetch(url, { signal: controller.signal });
 
-          if (!isProcessingRef.current) {
+          if (!isProcessingRef.current || controller.signal.aborted) {
             break;
           }
 
-          const items = (response.data ??
-            response.items ??
-            (Array.isArray(response) ? response : [])) as EquipmentItem[];
+          const items = extractPaginatedItems<RawEquipmentRecord>(response);
 
           if (!items || items.length === 0) {
             addLog(
               "Nenhum terminal retornado nesta página. Busca encerrada.",
               "ok",
             );
-            setIsProcessing(false);
             isProcessingRef.current = false;
+            setIsProcessing(false);
             setIsPaused(false);
+            setBatchActive("fetcher", false);
             break;
           }
 
-          // Initialize total counts on page 1
+          const { total, totalPages } = extractPaginationTotals(
+            response,
+            items.length,
+            limit,
+          );
+
           if (page === 1) {
-            const total =
-              typeof response?.total === "number"
-                ? response.total
-                : typeof response?.meta?.totalItems === "number"
-                  ? response.meta.totalItems
-                  : typeof response?.meta?.total === "number"
-                    ? response.meta.total
-                    : items.length;
-
-            const pages =
-              typeof response?.totalPages === "number"
-                ? response.totalPages
-                : typeof response?.meta?.totalPages === "number"
-                  ? response.meta.totalPages
-                  : Math.ceil(total / limit) || 1;
-
             setStats((s) => ({
               ...s,
               totalItems: total,
-              totalPages: pages,
+              totalPages,
             }));
 
             addLog(
-              `Encontrados no total ${total} terminais distribuídos em ${pages} páginas.`,
+              `Encontrados no total ${total} terminais distribuídos em ${totalPages} páginas.`,
               "ok",
             );
           }
 
-          // Se a coluna de IMEI estiver ativada, busca dados detalhados via concorrência paralela
           const shouldFetchImei = columnsRef.current.some(
             (c) => c.id === "imei" && c.enabled,
           );
@@ -256,14 +222,21 @@ export function useFetcher() {
             );
             const concurrency = 8;
             for (let i = 0; i < items.length; i += concurrency) {
-              if (!isProcessingRef.current || isPausedRef.current) break;
+              if (
+                !isProcessingRef.current ||
+                isPausedRef.current ||
+                controller.signal.aborted
+              ) {
+                break;
+              }
               const chunk = items.slice(i, i + concurrency);
               await Promise.all(
                 chunk.map(async (item) => {
                   try {
-                    const devData = (await api.fetch(
+                    const devData = await api.fetch<DeviceDataResponse>(
                       `${CONFIG.BASE_URL}/api-eqp/device-data/device/${encodeURIComponent(String(item.id))}`,
-                    )) as DeviceDataResponse;
+                      { signal: controller.signal },
+                    );
                     const imeiVal =
                       String(devData?.imei || "").trim() || "Sem informação";
                     imeiMap.set(item.id, imeiVal);
@@ -275,7 +248,11 @@ export function useFetcher() {
             }
           }
 
-          if (!isProcessingRef.current || isPausedRef.current) {
+          if (
+            !isProcessingRef.current ||
+            isPausedRef.current ||
+            controller.signal.aborted
+          ) {
             break;
           }
 
@@ -285,48 +262,15 @@ export function useFetcher() {
           items.forEach((item) => {
             const id = item.id;
             const name = item.name || "Sem informação";
-            const serial =
-              String(
-                item.serial || item.serialNumber || "",
-              ).trim() || "Sem informação";
-
+            const serial = extractEquipmentSerial(item, false);
             const imei = shouldFetchImei
               ? imeiMap.get(item.id) || "Sem informação"
               : "Não consultado";
-
-            const eqGroup =
-              (item.equipmentGroup && typeof item.equipmentGroup === "object"
-                ? (item.equipmentGroup as { name?: string }).name
-                : null) ||
-              (item.group && typeof item.group === "object"
-                ? (item.group as { name?: string }).name
-                : null) ||
-              item.equipmentGroupName ||
-              item.groupName ||
-              item.grupo?.name ||
-              (typeof item.equipmentGroup === "string"
-                ? item.equipmentGroup
-                : "") ||
-              (typeof item.group === "string" ? item.group : "") ||
-              "Sem informação";
-
-            const isPowerOn = item.powerOn === true;
-            const powerText = isPowerOn ? "Ligado" : "Desligado";
-
-            const lastUpdate = item.lastUpdate
-              ? new Date(item.lastUpdate)
-              : null;
-            const lastUpdateText = lastUpdate
-              ? lastUpdate.toLocaleString("pt-BR")
-              : "Sem informação";
-
-            let onlineText = "Offline";
-            if (isPowerOn && lastUpdate && lastUpdate >= tenMinsAgo) {
-              onlineText = "Online";
-            }
+            const eqGroup = extractEquipmentGroup(item);
+            const { powerText, onlineText, lastUpdateText } =
+              formatEquipmentTelemetry(item, tenMinsAgo);
 
             const statusText = item.status === 1 ? "Ativo" : "Inativo";
-
             const isBlocked = item.blocked === true || item.isBlocked === true;
             const blockedText = isBlocked ? "Bloqueado" : "Desbloqueado";
 
@@ -344,58 +288,48 @@ export function useFetcher() {
             });
           });
 
+          processedCountRef.current += items.length;
           setTableRows((prev) => [...prev, ...newRows]);
-
-          setStats((s) => {
-            const nextProcessed = s.processedItems + items.length;
-            return {
-              ...s,
-              currentPage: page,
-              processedItems: nextProcessed,
-            };
-          });
+          setStats((s) => ({
+            ...s,
+            currentPage: page,
+            processedItems: processedCountRef.current,
+          }));
 
           addLog(
             `Página ${page} processada com sucesso (${items.length} terminais obtidos).`,
             "ok",
           );
 
-          const totalPages =
-            typeof response?.totalPages === "number"
-              ? response.totalPages
-              : typeof response?.meta?.totalPages === "number"
-                ? response.meta.totalPages
-                : Math.ceil(
-                    (response.total ??
-                      response.meta?.totalItems ??
-                      items.length) / limit,
-                  ) || 1;
-
           if (page >= totalPages || items.length < limit) {
             addLog("Busca completa finalizada com sucesso.", "ok");
-            setIsProcessing(false);
             isProcessingRef.current = false;
+            setIsProcessing(false);
             setIsPaused(false);
+            setBatchActive("fetcher", false);
 
-            logAudit("FETCHER_FINISH", corporationId, {
-              companyId,
-              subsidiaryId,
-              totalItems: tableRows.length + items.length,
+            void logAudit("FETCHER_FINISH", corpId, {
+              companyId: compId,
+              subsidiaryId: subId,
+              totalItems: processedCountRef.current,
             });
             break;
           }
 
-          // Wait to avoid aggressive rate limits
           await new Promise((resolve) => setTimeout(resolve, 150));
           currentPageRef.current = page + 1;
-        } catch (err) {
+        } catch (err: unknown) {
+          if (isAbortError(err) || !isProcessingRef.current) {
+            break;
+          }
           addLog(
             `Erro ao buscar página ${page}: ${(err as Error).message || String(err)}`,
             "err",
           );
-          setIsProcessing(false);
           isProcessingRef.current = false;
+          setIsProcessing(false);
           setIsPaused(false);
+          setBatchActive("fetcher", false);
           break;
         }
       }
@@ -443,7 +377,9 @@ export function useFetcher() {
     isProcessingRef.current = true;
     setIsPaused(false);
     isPausedRef.current = false;
+    setBatchActive("fetcher", true);
     currentPageRef.current = 1;
+    processedCountRef.current = 0;
 
     setStats({
       totalItems: 0,
@@ -458,7 +394,7 @@ export function useFetcher() {
       "info",
     );
 
-    logAudit("FETCHER_START", corporationId, {
+    void logAudit("FETCHER_START", corporationId, {
       companyId,
       subsidiaryId,
     });
@@ -476,13 +412,14 @@ export function useFetcher() {
     isProcessingRef.current = true;
     setIsPaused(false);
     isPausedRef.current = false;
+    setBatchActive("fetcher", true);
 
     addLog(
       `Retomando busca a partir da página ${currentPageRef.current}...`,
       "info",
     );
 
-    logAudit("FETCHER_RESUME", corporationId, {
+    void logAudit("FETCHER_RESUME", corporationId, {
       companyId,
       subsidiaryId,
       currentPage: currentPageRef.current,
@@ -494,9 +431,10 @@ export function useFetcher() {
   const pauseProcess = useCallback(() => {
     setIsPaused(true);
     isPausedRef.current = true;
+    setBatchActive("fetcher", false);
     addLog("Processo pausado pelo usuário.", "warn");
 
-    logAudit("FETCHER_PAUSE", corporationId, {
+    void logAudit("FETCHER_PAUSE", corporationId, {
       companyId,
       subsidiaryId,
       currentPage: currentPageRef.current,
@@ -504,21 +442,24 @@ export function useFetcher() {
   }, [addLog, corporationId, companyId, subsidiaryId]);
 
   const stopProcess = useCallback(() => {
-    setIsProcessing(false);
     isProcessingRef.current = false;
-    setIsPaused(false);
     isPausedRef.current = false;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsProcessing(false);
+    setIsPaused(false);
+    setBatchActive("fetcher", false);
 
-    logAudit("FETCHER_STOP", corporationId, {
+    void logAudit("FETCHER_STOP", corporationId, {
       companyId,
       subsidiaryId,
       currentPage: currentPageRef.current,
-      processedCount: tableRows.length,
+      processedCount: processedCountRef.current,
     });
 
     currentPageRef.current = 1;
-    addLog("Processo interrompido pelo usuário.", "warn");
-  }, [addLog, corporationId, companyId, subsidiaryId, tableRows.length]);
+    addLog("Processo interrompido imediatamente pelo usuário.", "warn");
+  }, [addLog, corporationId, companyId, subsidiaryId]);
 
   const resetProcess = useCallback(() => {
     setTableRows([]);
@@ -528,15 +469,10 @@ export function useFetcher() {
       currentPage: 0,
       processedItems: 0,
     });
-    setLogs([]);
+    clearLogs();
     currentPageRef.current = 1;
-    logIdRef.current = 0;
-  }, []);
-
-  const clearLogs = useCallback(() => {
-    setLogs([]);
-    logIdRef.current = 0;
-  }, []);
+    processedCountRef.current = 0;
+  }, [clearLogs]);
 
   const exportExcel = useCallback(async () => {
     if (tableRows.length === 0) return;
@@ -550,32 +486,22 @@ export function useFetcher() {
       return exportedRow;
     });
 
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.json_to_sheet(dataToExport);
-    XLSX.utils.book_append_sheet(wb, ws, "Terminais");
+    const blob = await exportRecordsToExcel({
+      rows: dataToExport,
+      sheetName: "Terminais",
+      fileName: `MDM_Terminais_Corp_${corporationId}_${Date.now()}.xlsx`,
+      createBlob: true,
+    });
 
-    // Gera arquivo array buffer
-    try {
-      const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
-      const blob = new Blob([wbout], { type: "application/octet-stream" });
-      uploadReport(
+    if (blob) {
+      void uploadReport(
         "FETCHER",
         corporationId,
         { companyId, subsidiaryId, columns: enabledColumns.map((c) => c.id) },
         tableRows.length,
         blob,
       );
-    } catch (err) {
-      console.warn(
-        "Erro ao preparar e fazer upload do excel para o Supabase:",
-        err,
-      );
     }
-
-    XLSX.writeFile(
-      wb,
-      `MDM_Terminais_Corp_${corporationId}_${new Date().getTime()}.xlsx`,
-    );
   }, [tableRows, columns, corporationId, companyId, subsidiaryId]);
 
   return {

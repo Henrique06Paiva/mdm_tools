@@ -1,7 +1,7 @@
 import { useChecker } from "./useChecker";
 import { ConfigPanel } from "./ConfigPanel";
 import { ProgressPanel } from "./ProgressPanel";
-import { LogPanel } from "./LogPanel";
+import { LogPanel } from "../../components/shared/LogPanel";
 import { ManualViewer } from "../../components/ManualViewer";
 
 export default function Checker() {

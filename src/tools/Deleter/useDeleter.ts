@@ -1,208 +1,222 @@
-import { useState, useRef, useCallback } from "react";
-import * as XLSX from "xlsx";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { api, CONFIG } from "../../api";
 import { logAudit } from "../../utils/audit";
+import { setBatchActive } from "../../utils/batchTracker";
+import { readSpreadsheetMatrix } from "../../utils/xlsx";
+import {
+  extractPaginatedItems,
+  findEquipmentMatchingSerial,
+  hasEquipmentGroup,
+  isAbortError,
+  type RawEquipmentRecord,
+} from "../../utils/equipment";
+import { useOperationLogs } from "../../hooks/useOperationLogs";
+
+export type DeleterBadge =
+  | "badge-done"
+  | "badge-err"
+  | "badge-warn"
+  | "badge-group";
+
+export interface DeleterRow {
+  serial: string;
+  eqId: string | number;
+  statusBadge: DeleterBadge;
+  detailText: string;
+}
+
+export interface DeleterStats {
+  total: number;
+  done: number;
+  fail: number;
+  skip: number;
+  group: number;
+}
 
 export function useDeleter() {
   const [serials, setSerials] = useState<string[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+
+  const isProcessingRef = useRef(false);
   const isPausedRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const currentIndexRef = useRef(0);
   const doneRef = useRef(0);
   const failRef = useRef(0);
   const skipRef = useRef(0);
   const groupRef = useRef(0);
-  const resultsAccumulatorRef = useRef<any[]>([]);
-  const [logs, setLogs] = useState<
-    { id: number; message: string; type: string; time: string }[]
-  >([]);
+  const resultsAccumulatorRef = useRef<DeleterRow[]>([]);
 
-  const [stats, setStats] = useState({
+  const { logs, addLog, clearLogs } = useOperationLogs();
+
+  const [stats, setStats] = useState<DeleterStats>({
     total: 0,
     done: 0,
     fail: 0,
     skip: 0,
     group: 0,
   });
-  const [tableRows, setTableRows] = useState<any[]>([]);
+  const [tableRows, setTableRows] = useState<DeleterRow[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const logIdRef = useRef(0);
 
-  const addLog = useCallback(
-    (message: string, type: "info" | "warn" | "err" | "ok" = "info") => {
-      setLogs((prev) => [
-        {
-          id: logIdRef.current++,
-          message,
-          type,
-          time: new Date().toLocaleTimeString(),
-        },
-        ...prev,
-      ]);
-    },
-    [],
-  );
+  useEffect(() => {
+    return () => {
+      isProcessingRef.current = false;
+      abortControllerRef.current?.abort();
+      setBatchActive("deleter", false);
+    };
+  }, []);
 
   const handleFile = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       if (!file) return;
 
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        const data = ev.target?.result;
-        if (data) {
-          const wb = XLSX.read(data, { type: "binary" });
-          const ws = wb.Sheets[wb.SheetNames[0]];
-          const json = XLSX.utils.sheet_to_json(ws, { header: 1 });
-
-          const parsedSerials = json
-            .slice(1)
-            .map((row: any) => String(row[0]).trim())
-            .filter((serial) => serial && serial !== "undefined");
-
-          const totalParsed = parsedSerials.length;
-          const wasTruncated = totalParsed > 10000;
-          const finalSerials = wasTruncated ? parsedSerials.slice(0, 10000) : parsedSerials;
-
-          setSerials(finalSerials);
-          setStats((s) => ({ ...s, total: finalSerials.length }));
-
-          if (wasTruncated) {
-            addLog(
-              `Aviso: A planilha contém ${totalParsed} terminais. Apenas os primeiros 10.000 serão processados por limitação técnica.`,
-              "warn",
-            );
-          } else {
-            addLog(
-              `${finalSerials.length} seriais carregados para deleção.`,
-              "ok",
-            );
-          }
+      try {
+        const json = await readSpreadsheetMatrix(file);
+        if (json.length < 2) {
+          addLog("Planilha vazia ou sem dados.", "err");
+          return;
         }
-      };
-      reader.readAsBinaryString(file);
+
+        const parsedSerials = json
+          .slice(1)
+          .map((row) => String(row[0] ?? "").trim())
+          .filter((serial) => serial && serial !== "undefined");
+
+        const totalParsed = parsedSerials.length;
+        const wasTruncated = totalParsed > 10000;
+        const finalSerials = wasTruncated
+          ? parsedSerials.slice(0, 10000)
+          : parsedSerials;
+
+        setSerials(finalSerials);
+        setStats((s) => ({ ...s, total: finalSerials.length }));
+
+        if (wasTruncated) {
+          addLog(
+            `Aviso: A planilha contém ${totalParsed} terminais. Apenas os primeiros 10.000 serão processados por limitação técnica.`,
+            "warn",
+          );
+        } else {
+          addLog(
+            `${finalSerials.length} seriais carregados para deleção.`,
+            "ok",
+          );
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        addLog(`Erro ao ler planilha: ${msg}`, "err");
+      }
     },
     [addLog],
   );
 
-  const runLoop = async () => {
+  const runLoop = useCallback(async () => {
     const concurrency = 5;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     const processBatch = async (batch: string[]) => {
-      const promises = batch.map(async (serial) => {
-        let statusBadge = "badge-err";
-        let detailText = "Erro desconhecido";
-        let eqId = "N/A";
+      const batchRows: DeleterRow[] = [];
 
-        try {
-          const search: any = await api.fetch(
-            `${CONFIG.BASE_URL}/api-eqp/equipment?page=1&limit=10&key=${encodeURIComponent(serial)}`,
-          );
-
-          const items =
-            search?.data ??
-            search?.items ??
-            (Array.isArray(search) ? search : []);
-
-          let eq = null;
-          const serialFields = [
-            "serialNumber",
-            "serial",
-            "serialnumber",
-            "imei",
-          ];
-          for (const item of items) {
-            if (
-              serialFields.some(
-                (field) => String(item[field] || "").trim().toLowerCase() === serial.toLowerCase(),
-              )
-            ) {
-              eq = item;
-              break;
-            }
+      await Promise.all(
+        batch.map(async (serial) => {
+          if (!isProcessingRef.current || controller.signal.aborted) {
+            return;
           }
-          if (!eq && items.length === 1) eq = items[0];
 
-          if (!eq) {
-            statusBadge = "badge-warn";
-            detailText = "Não Encontrado";
-            skipRef.current++;
-          } else {
-            eqId = eq.id;
+          let statusBadge: DeleterBadge;
+          let detailText: string;
+          let eqId: string | number = "N/A";
 
-            const eqGroup =
-              eq.equipmentGroup?.name ||
-              eq.group?.name ||
-              eq.equipmentGroupName ||
-              eq.groupName ||
-              eq.grupo?.name ||
-              (typeof eq.equipmentGroup === "string" && eq.equipmentGroup.trim() ? eq.equipmentGroup.trim() : "") ||
-              (typeof eq.group === "string" && eq.group.trim() ? eq.group.trim() : "");
+          try {
+            const search = await api.fetch(
+              `${CONFIG.BASE_URL}/api-eqp/equipment?page=1&limit=10&key=${encodeURIComponent(serial)}`,
+              { signal: controller.signal },
+            );
 
-            const hasGroup =
-              !!eqGroup ||
-              !!eq.equipmentGroupId ||
-              !!eq.groupId ||
-              !!eq.grupoId ||
-              (eq.equipmentGroup && typeof eq.equipmentGroup === "object" && Object.keys(eq.equipmentGroup).length > 0) ||
-              (eq.group && typeof eq.group === "object" && Object.keys(eq.group).length > 0) ||
-              (eq.grupo && typeof eq.grupo === "object" && Object.keys(eq.grupo).length > 0);
+            if (!isProcessingRef.current || controller.signal.aborted) {
+              return;
+            }
 
-            if (hasGroup) {
-              statusBadge = "badge-group";
-              detailText = eqGroup ? `Vinculado ao grupo: ${eqGroup}` : "Vinculado a um grupo";
-              addLog(`Terminal ${serial} está vinculado ao grupo${eqGroup ? `: ${eqGroup}` : ""}. Ignorando deleção.`, "err");
-              groupRef.current++;
+            const items = extractPaginatedItems<RawEquipmentRecord>(search);
+            const eq = findEquipmentMatchingSerial(items, serial);
+
+            if (!eq) {
+              statusBadge = "badge-warn";
+              detailText = "Não Encontrado";
+              skipRef.current++;
             } else {
-              // Inactivate if active
-              if (eq.status === 1) {
-                const {
-                  id,
-                  companyId,
-                  subsidiaryId,
-                  equipmentTypeId,
-                  corporationId,
-                  name,
-                } = eq;
-                await api.fetch(`${CONFIG.BASE_URL}/api-eqp/equipment/${id}`, {
-                  method: "PATCH",
-                  body: JSON.stringify({
-                    status: 0,
-                    companyId,
-                    subsidiaryId,
-                    equipmentTypeId,
-                    corporationId,
-                    name,
-                  }),
-                });
-              }
+              eqId = eq.id;
+              const { linked, groupName } = hasEquipmentGroup(eq);
 
-              // Delete
-              const delRes: any = await api.fetch(
-                `${CONFIG.BASE_URL}/api-eqp/equipment/${eq.id}`,
-                { method: "DELETE" },
-              );
-              if (delRes && delRes.ok !== false) {
-                statusBadge = "badge-done";
-                detailText = "Deletado com sucesso";
-                doneRef.current++;
+              if (linked) {
+                statusBadge = "badge-group";
+                detailText = groupName
+                  ? `Vinculado ao grupo: ${groupName}`
+                  : "Vinculado a um grupo";
+                addLog(
+                  `Terminal ${serial} está vinculado ao grupo${groupName ? `: ${groupName}` : ""}. Ignorando deleção.`,
+                  "err",
+                );
+                groupRef.current++;
               } else {
-                throw new Error("Falha na resposta de deleção");
+                if (eq.status === 1) {
+                  await api.fetch(
+                    `${CONFIG.BASE_URL}/api-eqp/equipment/${eq.id}`,
+                    {
+                      method: "PATCH",
+                      signal: controller.signal,
+                      body: JSON.stringify({
+                        status: 0,
+                        companyId: eq.companyId,
+                        subsidiaryId: eq.subsidiaryId,
+                        equipmentTypeId: eq.equipmentTypeId,
+                        corporationId: eq.corporationId,
+                        name: eq.name,
+                      }),
+                    },
+                  );
+                }
+
+                if (!isProcessingRef.current || controller.signal.aborted) {
+                  return;
+                }
+
+                const delRes = await api.fetch<{ ok?: boolean }>(
+                  `${CONFIG.BASE_URL}/api-eqp/equipment/${eq.id}`,
+                  { method: "DELETE", signal: controller.signal },
+                );
+                if (delRes && delRes.ok !== false) {
+                  statusBadge = "badge-done";
+                  detailText = "Deletado com sucesso";
+                  doneRef.current++;
+                } else {
+                  throw new Error("Falha na resposta de deleção");
+                }
               }
             }
+          } catch (error: unknown) {
+            if (isAbortError(error) || !isProcessingRef.current) {
+              return;
+            }
+            const msg = error instanceof Error ? error.message : String(error);
+            statusBadge = "badge-err";
+            detailText = `Erro: ${msg}`;
+            failRef.current++;
           }
-        } catch (error: any) {
-          statusBadge = "badge-err";
-          detailText = `Erro: ${error.message}`;
-          failRef.current++;
-        }
 
-        const row = { serial, eqId, statusBadge, detailText };
-        resultsAccumulatorRef.current.push(row);
-        setTableRows((prev) => [...prev, row]);
+          const row: DeleterRow = { serial, eqId, statusBadge, detailText };
+          resultsAccumulatorRef.current.push(row);
+          batchRows.push(row);
+        }),
+      );
+
+      if (batchRows.length > 0) {
+        setTableRows((prev) => [...prev, ...batchRows]);
         setStats((s) => ({
           ...s,
           done: doneRef.current,
@@ -210,46 +224,67 @@ export function useDeleter() {
           skip: skipRef.current,
           group: groupRef.current,
         }));
-      });
-
-      await Promise.all(promises);
+      }
     };
 
     while (currentIndexRef.current < serials.length) {
-      if (isPausedRef.current) {
+      if (
+        !isProcessingRef.current ||
+        isPausedRef.current ||
+        controller.signal.aborted
+      ) {
         break;
       }
-      const nextIndex = Math.min(currentIndexRef.current + concurrency, serials.length);
+      const nextIndex = Math.min(
+        currentIndexRef.current + concurrency,
+        serials.length,
+      );
       const batch = serials.slice(currentIndexRef.current, nextIndex);
       currentIndexRef.current = nextIndex;
       await processBatch(batch);
     }
 
-    if (currentIndexRef.current >= serials.length) {
+    if (
+      isProcessingRef.current &&
+      !isPausedRef.current &&
+      currentIndexRef.current >= serials.length
+    ) {
+      isProcessingRef.current = false;
       setIsProcessing(false);
       setIsPaused(false);
+      setBatchActive("deleter", false);
       addLog("Processo de deleção em massa finalizado.", "ok");
-      
-      logAudit("DELETER_FINISH", api.getRestrictions()?.defaultCorpId || "N/A", {
-        total: serials.length,
-        done: doneRef.current,
-        fail: failRef.current,
-        skip: skipRef.current,
-        group: groupRef.current,
-        rows: resultsAccumulatorRef.current,
-      });
+
+      void logAudit(
+        "DELETER_FINISH",
+        api.getRestrictions().defaultCorpId || "N/A",
+        {
+          total: serials.length,
+          done: doneRef.current,
+          fail: failRef.current,
+          skip: skipRef.current,
+          group: groupRef.current,
+          rows: resultsAccumulatorRef.current,
+        },
+      );
     }
-  };
+  }, [serials, addLog]);
 
   const startProcess = useCallback(async () => {
     if (!api.hasToken()) {
       addLog("Autenticação necessária antes de prosseguir.", "err");
       return;
     }
+    if (serials.length === 0) {
+      addLog("Carregue uma planilha com seriais antes de iniciar.", "warn");
+      return;
+    }
 
     setIsProcessing(true);
+    isProcessingRef.current = true;
     setIsPaused(false);
     isPausedRef.current = false;
+    setBatchActive("deleter", true);
     currentIndexRef.current = 0;
     doneRef.current = 0;
     failRef.current = 0;
@@ -264,12 +299,16 @@ export function useDeleter() {
       "info",
     );
 
-    logAudit("DELETER_START", api.getRestrictions()?.defaultCorpId || "N/A", {
-      total: serials.length,
-    });
+    void logAudit(
+      "DELETER_START",
+      api.getRestrictions().defaultCorpId || "N/A",
+      {
+        total: serials.length,
+      },
+    );
 
     await runLoop();
-  }, [serials, addLog]);
+  }, [serials, addLog, runLoop]);
 
   const resumeProcess = useCallback(async () => {
     if (!api.hasToken()) {
@@ -278,47 +317,66 @@ export function useDeleter() {
     }
 
     setIsProcessing(true);
+    isProcessingRef.current = true;
     setIsPaused(false);
     isPausedRef.current = false;
+    setBatchActive("deleter", true);
     addLog("Retomando deleção em massa...", "info");
 
-    logAudit("DELETER_RESUME", api.getRestrictions()?.defaultCorpId || "N/A", {
-      total: serials.length,
-      currentIndex: currentIndexRef.current,
-    });
+    void logAudit(
+      "DELETER_RESUME",
+      api.getRestrictions().defaultCorpId || "N/A",
+      {
+        total: serials.length,
+        currentIndex: currentIndexRef.current,
+      },
+    );
 
     await runLoop();
-  }, [serials, addLog]);
+  }, [serials.length, addLog, runLoop]);
 
   const pauseProcess = useCallback(() => {
     setIsPaused(true);
     isPausedRef.current = true;
+    setBatchActive("deleter", false);
     addLog("Processo pausado pelo usuário.", "warn");
 
-    logAudit("DELETER_PAUSE", api.getRestrictions()?.defaultCorpId || "N/A", {
-      total: serials.length,
-      currentIndex: currentIndexRef.current,
-      done: doneRef.current,
-      fail: failRef.current,
-      skip: skipRef.current,
-      group: groupRef.current,
-    });
-  }, [addLog, serials]);
+    void logAudit(
+      "DELETER_PAUSE",
+      api.getRestrictions().defaultCorpId || "N/A",
+      {
+        total: serials.length,
+        currentIndex: currentIndexRef.current,
+        done: doneRef.current,
+        fail: failRef.current,
+        skip: skipRef.current,
+        group: groupRef.current,
+      },
+    );
+  }, [addLog, serials.length]);
 
   const stopProcess = useCallback(() => {
+    isProcessingRef.current = false;
+    isPausedRef.current = false;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
     setIsProcessing(false);
     setIsPaused(false);
-    isPausedRef.current = false;
+    setBatchActive("deleter", false);
 
-    logAudit("DELETER_STOP", api.getRestrictions()?.defaultCorpId || "N/A", {
-      total: serials.length,
-      currentIndex: currentIndexRef.current,
-      done: doneRef.current,
-      fail: failRef.current,
-      skip: skipRef.current,
-      group: groupRef.current,
-      rows: resultsAccumulatorRef.current,
-    });
+    void logAudit(
+      "DELETER_STOP",
+      api.getRestrictions().defaultCorpId || "N/A",
+      {
+        total: serials.length,
+        stoppedAtIndex: currentIndexRef.current,
+        done: doneRef.current,
+        fail: failRef.current,
+        skip: skipRef.current,
+        group: groupRef.current,
+        rows: resultsAccumulatorRef.current,
+      },
+    );
 
     currentIndexRef.current = 0;
     doneRef.current = 0;
@@ -326,25 +384,19 @@ export function useDeleter() {
     skipRef.current = 0;
     groupRef.current = 0;
     resultsAccumulatorRef.current = [];
-    addLog("Processo interrompido pelo usuário.", "warn");
-  }, [addLog, serials]);
+    addLog("Processo interrompido imediatamente pelo usuário.", "warn");
+  }, [addLog, serials.length]);
 
   const resetProcess = useCallback(() => {
     setTableRows([]);
     setStats({ total: serials.length, done: 0, fail: 0, skip: 0, group: 0 });
-    setLogs([]);
+    clearLogs();
     currentIndexRef.current = 0;
     doneRef.current = 0;
     failRef.current = 0;
     skipRef.current = 0;
     groupRef.current = 0;
-    logIdRef.current = 0;
-  }, [serials.length]);
-
-  const clearLogs = useCallback(() => {
-    setLogs([]);
-    logIdRef.current = 0;
-  }, []);
+  }, [serials.length, clearLogs]);
 
   return {
     serials,

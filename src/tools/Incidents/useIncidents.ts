@@ -13,6 +13,7 @@ import {
   addIncidentComment,
 } from "../../utils/incidentsService";
 import { fetchKnownBugs } from "../../utils/bugsService";
+import { showToast } from "../../components/ui/toast";
 
 export function useIncidents() {
   const [incidents, setIncidents] = useState<BugIncident[]>([]);
@@ -61,13 +62,17 @@ export function useIncidents() {
     try {
       const newInc = await createIncident(payload);
       setIncidents((prev) => [newInc, ...prev]);
+      showToast(
+        `Chamado ${newInc.ticket_number} registrado com sucesso.`,
+        "success",
+      );
       return newInc;
     } catch (err: unknown) {
       const msg =
         err instanceof Error
           ? err.message
           : "Erro ao salvar incidente no Supabase.";
-      alert(msg);
+      showToast(msg, "error");
       throw err;
     } finally {
       setIsLoading(false);
@@ -79,7 +84,7 @@ export function useIncidents() {
     newStatus: IncidentStatus,
     author: string,
     currentComments: IncidentComment[] = [],
-    oldStatus?: IncidentStatus
+    oldStatus?: IncidentStatus,
   ): Promise<BugIncident> => {
     try {
       const updated = await updateIncidentStatus(
@@ -87,16 +92,16 @@ export function useIncidents() {
         newStatus,
         author,
         currentComments,
-        oldStatus
+        oldStatus,
       );
       setIncidents((prev) =>
-        prev.map((inc) => (inc.id === id ? updated : inc))
+        prev.map((inc) => (inc.id === id ? updated : inc)),
       );
       return updated;
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : "Erro ao atualizar status.";
-      alert(msg);
+      showToast(msg, "error");
       throw err;
     }
   };
@@ -104,18 +109,18 @@ export function useIncidents() {
   const handleAddComment = async (
     id: string,
     comment: Omit<IncidentComment, "id" | "created_at">,
-    currentComments: IncidentComment[] = []
+    currentComments: IncidentComment[] = [],
   ): Promise<BugIncident> => {
     try {
       const updated = await addIncidentComment(id, comment, currentComments);
       setIncidents((prev) =>
-        prev.map((inc) => (inc.id === id ? updated : inc))
+        prev.map((inc) => (inc.id === id ? updated : inc)),
       );
       return updated;
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : "Erro ao adicionar comentário.";
-      alert(msg);
+      showToast(msg, "error");
       throw err;
     }
   };

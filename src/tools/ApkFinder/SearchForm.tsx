@@ -1,7 +1,8 @@
 import { memo, useState, useRef, useEffect } from "react";
-import * as XLSX from "xlsx";
 import { Download, Search, Plus, X, Pause, Square, RotateCcw, ChevronDown, ChevronUp } from "lucide-react";
 import { api } from "../../api";
+import { exportRecordsToExcel } from "../../utils/xlsx";
+import type { MdmApplication, ApkSearchResult } from "./useApkSearch";
 import {
   Card,
   CardHeader,
@@ -19,7 +20,7 @@ interface SearchFormProps {
   setPackages: (pkgs: string[]) => void;
   versions: string[];
   setVersions: (vers: string[]) => void;
-  availableApps: any[];
+  availableApps: MdmApplication[];
   isLoadingApps: boolean;
   availableVersions: { version: string; appName: string }[];
   isLoadingVersions: boolean;
@@ -30,7 +31,7 @@ interface SearchFormProps {
   pauseSearch: () => void;
   stopSearch: () => void;
   resetSearch: () => void;
-  results: any[];
+  results: ApkSearchResult[];
   clearFilters: () => void;
   restrictions: {
     corpDisabled: boolean;
@@ -91,16 +92,17 @@ export const SearchForm = memo(function SearchForm({
     if (results.length === 0) return;
     const exportData = results.map((r) => ({
       "ID do App": r.id,
-      "Nome do App": r.name,
+      "Nome do App": r.name || "",
       "Package Name": r.packageName,
       Versão: r.version,
       "Tamanho (Bytes)": r.fileSize,
-      "Link de Download": r.link,
+      "Link de Download": r.link || "",
     }));
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.json_to_sheet(exportData);
-    XLSX.utils.book_append_sheet(wb, ws, "APKs Encontrados");
-    XLSX.writeFile(wb, `MDM_APKs_${new Date().getTime()}.xlsx`);
+    void exportRecordsToExcel({
+      rows: exportData,
+      sheetName: "APKs Encontrados",
+      fileName: `MDM_APKs_${Date.now()}.xlsx`,
+    });
   };
 
   return (

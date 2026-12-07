@@ -16,6 +16,7 @@ import { Button } from "../../components/ui/button";
 import { PlusCircle } from "lucide-react";
 import { generateNextBugCode } from "../../utils/bugsService";
 import { BugCreatedSuccessModal } from "./BugCreatedSuccessModal";
+import { api } from "../../api";
 
 interface NewBugFormProps {
   onSubmit: (payload: CreateBugPayload) => Promise<KnownBug | void>;
@@ -89,6 +90,8 @@ export const NewBugForm: React.FC<NewBugFormProps> = ({
 
     const currentCode = bugCode || generateNextBugCode(existingBugs);
 
+    const operatorName = api.getUsername() || "Analista de Suporte";
+
     const payload: CreateBugPayload = {
       bug_code: currentCode,
       title: title.trim(),
@@ -98,8 +101,8 @@ export const NewBugForm: React.FC<NewBugFormProps> = ({
       affected_components: [],
       severity: severity,
       status: status,
-      created_by: "Analista de Suporte",
-      updated_by: "Analista de Suporte",
+      created_by: operatorName,
+      updated_by: operatorName,
     };
 
     const res = await onSubmit(payload);

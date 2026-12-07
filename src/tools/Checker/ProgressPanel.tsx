@@ -17,9 +17,11 @@ import {
   TableRow,
 } from "../../components/ui/table";
 import { Badge } from "../../components/ui/badge";
+import { LocalPaginationBar } from "../../components/shared/LocalPaginationBar";
+import type { CheckerTableRow } from "./useChecker";
 
 interface ProgressPanelProps {
-  results: any[];
+  results: Record<string, string>[];
   exportExcel: () => void;
   startProcess: () => void;
   resumeProcess: () => void;
@@ -37,7 +39,7 @@ interface ProgressPanelProps {
     currentPage: number;
     processedItems: number;
   };
-  tableRows: any[];
+  tableRows: CheckerTableRow[];
 }
 
 export function ProgressPanel({
@@ -280,37 +282,12 @@ export function ProgressPanel({
           </Table>
         </div>
 
-        {/* Local Pagination Bar (50 items per page limit) */}
-        {tableRows.length > 0 && (
-          <div className="flex items-center justify-between gap-4 mt-4 pt-4 border-t border-border/40 text-sm">
-            <div className="text-muted-foreground text-xs">
-              Exibindo registros {startIndex + 1} a {Math.min(startIndex + itemsPerPage, tableRows.length)} de {tableRows.length}
-            </div>
-            <div className="flex gap-2 items-center">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setUiPage((p) => Math.max(1, p - 1))}
-                disabled={currentUiPage <= 1}
-                className="cursor-pointer"
-              >
-                Anterior
-              </Button>
-              <span className="text-foreground font-medium text-xs px-2">
-                Página {currentUiPage} de {maxUiPage}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setUiPage((p) => Math.min(maxUiPage, p + 1))}
-                disabled={currentUiPage >= maxUiPage}
-                className="cursor-pointer"
-              >
-                Próxima
-              </Button>
-            </div>
-          </div>
-        )}
+        <LocalPaginationBar
+          totalItems={tableRows.length}
+          currentPage={currentUiPage}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setUiPage}
+        />
       </CardContent>
     </Card>
   );

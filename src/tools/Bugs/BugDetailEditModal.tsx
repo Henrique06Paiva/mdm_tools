@@ -4,6 +4,8 @@ import { formatBugSeverity } from "../../types/bugs";
 import { X, Calendar, Save, CheckCircle2, Lock } from "lucide-react";
 import { Input, Label } from "../../components/ui/input";
 import { Button } from "../../components/ui/button";
+import { api } from "../../api";
+import { showToast } from "../../components/ui/toast";
 
 interface BugDetailEditModalProps {
   bug: KnownBug | null;
@@ -50,7 +52,7 @@ const BugEditForm: React.FC<{
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !description.trim()) {
-      alert("Título e Descrição são campos obrigatórios.");
+      showToast("Título e Descrição são campos obrigatórios.", "error");
       return;
     }
 
@@ -61,7 +63,7 @@ const BugEditForm: React.FC<{
         workaround_instructions: workaroundInstructions.trim(),
         severity,
         status,
-        updated_by: "Analista de Suporte",
+        updated_by: api.getUsername() || "Analista de Suporte",
       });
       setIsSuccessFeedback(true);
       setTimeout(() => {

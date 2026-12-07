@@ -4,12 +4,17 @@ import {
   Search,
   User,
   ShieldAlert,
-  Trash2,
   RefreshCw,
   FileCode2,
+  Download,
   Lock,
 } from "lucide-react";
-import { useCloner } from "./useCloner";
+import {
+  useCloner,
+  buildClonePayloads,
+  type MdmUserDetail,
+  type RoleObject,
+} from "./useCloner";
 import { Button } from "../../components/ui/button";
 import { Input, Label } from "../../components/ui/input";
 import { Badge } from "../../components/ui/badge";
@@ -20,6 +25,8 @@ import {
   CardContent,
 } from "../../components/ui/card";
 import { ManualViewer } from "../../components/ManualViewer";
+import { LogPanel } from "../../components/shared/LogPanel";
+import { showToast } from "../../components/ui/toast";
 
 export default function Cloner() {
   const {
@@ -38,10 +45,12 @@ export default function Cloner() {
     clearLogs,
   } = useCloner();
 
-  const getFullName = (u: any) => u.profile?.fullName ?? u.fullName ?? "";
-  const getDocument = (u: any) => u.profile?.document ?? u.document ?? "";
-  const getPhone = (u: any) => u.profile?.phone ?? u.phone ?? "";
-  const getRolesNames = (u: any) => {
+  const getFullName = (u: MdmUserDetail) =>
+    u.profile?.fullName ?? u.fullName ?? "";
+  const getDocument = (u: MdmUserDetail) =>
+    u.profile?.document ?? u.document ?? "";
+  const getPhone = (u: MdmUserDetail) => u.profile?.phone ?? u.phone ?? "";
+  const getRolesNames = (u: MdmUserDetail): (RoleObject | number)[] => {
     if (u.role && typeof u.role === "object") {
       return [u.role];
     }
@@ -71,36 +80,41 @@ export default function Cloner() {
 
   useEffect(() => {
     if (isConfirmOpen) {
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         cancelBtnRef.current?.focus();
       }, 50);
+      return () => clearTimeout(timer);
     }
   }, [isConfirmOpen]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    searchUsers(searchQuery);
+    void searchUsers(searchQuery);
   };
 
   const handleDirectLoadSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!directId.trim()) return;
-    fetchUserDetails(directId.trim());
+    void fetchUserDetails(directId.trim());
   };
 
   const handleCopyJson = () => {
     if (!backupJson) return;
-    navigator.clipboard.writeText(backupJson);
-    alert("JSON de backup copiado para a área de transferência!");
+    void navigator.clipboard.writeText(backupJson);
+    showToast("JSON de backup copiado para a área de transferência!", "success");
   };
 
-  const getLogColorClass = (type: string) => {
-    if (type === "err") return "text-destructive font-semibold";
-    if (type === "ok")
-      return "text-green-600 dark:text-green-500 font-semibold";
-    if (type === "warn")
-      return "text-amber-600 dark:text-amber-500 font-semibold";
-    return "text-muted-foreground";
+  const handleDownloadPreventiveBackup = (user: MdmUserDetail) => {
+    const { postPayload } = buildClonePayloads(user);
+    const jsonContent = JSON.stringify(postPayload, null, 2);
+    const blob = new Blob([jsonContent], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `backup_usuario_${user.username || user.id}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    showToast("Backup preventivo do usuário baixado (.json).", "info");
   };
 
   return (
@@ -114,7 +128,6 @@ export default function Cloner() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-5 p-5">
-            {/* Opção 1: Pesquisa por texto */}
             <form onSubmit={handleSearchSubmit} className="space-y-1.5">
               <Label htmlFor="searchQuery" className="text-xs">
                 Nome, Username ou E-mail
@@ -150,7 +163,6 @@ export default function Cloner() {
               <div className="flex-grow border-t border-border/40"></div>
             </div>
 
-            {/* Opção 2: Carregar ID Direto */}
             <form onSubmit={handleDirectLoadSubmit} className="space-y-1.5">
               <Label htmlFor="directId" className="text-xs">
                 ID do Usuário Direto
@@ -180,9 +192,8 @@ export default function Cloner() {
               </div>
             </form>
 
-            {/* Lista de Resultados da Busca */}
             {searchResults.length > 0 && (
-              <div className="border border-border/40 rounded-lg overflow-hidden max-h-[200px] overflow-y-auto">
+              <div className="w-full max-w-full overflow-x-auto rounded-md border border-border/40 max-h-[200px] overflow-y-auto">
                 <table className="w-full text-xs text-left font-sans">
                   <thead className="bg-muted/30 text-[10px] text-muted-foreground border-b border-border/40 uppercase">
                     <tr>
@@ -209,9 +220,10 @@ export default function Cloner() {
                         </td>
                         <td className="px-3 py-2 text-right">
                           <Button
+                            type="button"
                             size="sm"
                             variant="ghost"
-                            onClick={() => fetchUserDetails(u.id)}
+                            onClick={() => void fetchUserDetails(u.id)}
                             disabled={isFetchingDetails || isCloning}
                             className="h-7 text-xs px-2 cursor-pointer"
                           >
@@ -259,7 +271,7 @@ export default function Cloner() {
                       E-mail
                     </span>
                     <span className="font-medium text-foreground break-all">
-                      {selectedUser.email}
+                      {selectedUser.email ?? selectedUser.profile?.email}
                     </span>
                   </div>
                   <div>
@@ -313,18 +325,28 @@ export default function Cloner() {
                   </span>
                   <div className="flex flex-wrap gap-1.5">
                     {getRolesNames(selectedUser).length > 0 ? (
-                      getRolesNames(selectedUser).map((r: any) => (
-                        <Badge
-                          key={r.id || r}
-                          variant="outline"
-                          className="font-mono text-xs"
-                        >
-                          {r.name ?? r.role?.name ?? `Role ${r.id ?? r}`}
-                        </Badge>
-                      ))
+                      getRolesNames(selectedUser).map((r, index) => {
+                        const label =
+                          typeof r === "number"
+                            ? `Role ${r}`
+                            : (r.name ??
+                              r.role?.name ??
+                              `Role ${r.id ?? index + 1}`);
+                        const key =
+                          typeof r === "number" ? r : (r.id ?? index);
+                        return (
+                          <Badge
+                            key={key}
+                            variant="outline"
+                            className="font-mono text-xs"
+                          >
+                            {label}
+                          </Badge>
+                        );
+                      })
                     ) : selectedUser.roleIds &&
                       selectedUser.roleIds.length > 0 ? (
-                      selectedUser.roleIds.map((rId: any) => (
+                      selectedUser.roleIds.map((rId) => (
                         <Badge
                           key={rId}
                           variant="outline"
@@ -342,19 +364,35 @@ export default function Cloner() {
                 </div>
 
                 <div className="border-t border-border/30 pt-3 flex flex-col gap-3">
-                  <div className="flex justify-between items-center">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setShowRawJson(!showRawJson)}
+                        className="text-xs text-muted-foreground hover:text-foreground cursor-pointer h-8"
+                        type="button"
+                      >
+                        {showRawJson
+                          ? "Ocultar JSON Bruto"
+                          : "Ver JSON Bruto"}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        type="button"
+                        onClick={() =>
+                          handleDownloadPreventiveBackup(selectedUser)
+                        }
+                        className="text-xs cursor-pointer h-8 gap-1"
+                        title="Baixar backup JSON antes da clonagem"
+                      >
+                        <Download size={12} />
+                        Backup JSON
+                      </Button>
+                    </div>
                     <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setShowRawJson(!showRawJson)}
-                      className="text-xs text-muted-foreground hover:text-foreground cursor-pointer h-8"
                       type="button"
-                    >
-                      {showRawJson
-                        ? "Ocultar JSON Bruto"
-                        : "Ver JSON Bruto"}
-                    </Button>
-                    <Button
                       variant="destructive"
                       onClick={() => setIsConfirmOpen(true)}
                       disabled={isCloning}
@@ -396,6 +434,7 @@ export default function Cloner() {
               Backup de Emergência (Falha na Recriação)
             </CardTitle>
             <Button
+              type="button"
               variant="outline"
               size="sm"
               onClick={handleCopyJson}
@@ -407,8 +446,8 @@ export default function Cloner() {
           <CardContent className="p-4 space-y-2.5">
             <div className="text-xs text-destructive font-medium leading-relaxed">
               <strong>ATENÇÃO:</strong> O usuário original foi excluído, mas
-              houve um erro ao recriá-lo automaticamente. Copie o JSON abaixo
-              e use o cadastro manual do sistema para restabelecer a conta.
+              houve um erro ao recriá-lo automaticamente. Copie o JSON abaixo e
+              use o cadastro manual do sistema para restabelecer a conta.
             </div>
             <pre className="p-3 bg-background border border-border/60 rounded-lg text-xs font-mono overflow-x-auto max-h-[150px] text-foreground">
               {backupJson}
@@ -417,55 +456,30 @@ export default function Cloner() {
         </Card>
       )}
 
-      {/* Painel de Logs */}
-      <Card className="border-border/50 shadow-sm">
-        <CardHeader className="bg-muted/10 py-3 px-5 border-b border-border/40 flex flex-row items-center justify-between">
-          <CardTitle className="text-foreground text-xs font-bold tracking-wider uppercase">
-            Log da Operação
-          </CardTitle>
-          {logs.length > 0 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={clearLogs}
-              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground font-sans cursor-pointer gap-1"
-            >
-              <Trash2 size={12} /> Limpar
-            </Button>
-          )}
-        </CardHeader>
-        <CardContent className="p-0">
-          <div className="max-h-[180px] overflow-y-auto bg-muted/5 p-3.5 font-mono text-xs">
-            {logs.length > 0 ? (
-              logs.map((log) => (
-                <div
-                  key={log.id}
-                  className={`mb-1 pb-1 border-b border-border/30 last:border-0 last:mb-0 last:pb-0 ${getLogColorClass(log.type)}`}
-                >
-                  <span className="opacity-70 mr-2">[{log.time}]</span>
-                  <span>{log.message}</span>
-                </div>
-              ))
-            ) : (
-              <div className="text-center py-4 text-muted-foreground text-xs italic">
-                Nenhum evento registrado.
-              </div>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+      <LogPanel logs={logs} onClear={clearLogs} title="Log da Operação" />
 
       <ManualViewer
         title="Clonagem de Usuários"
         content={
           <div className="space-y-2">
             <p>
-              <strong>Objetivo:</strong> Resolver inconsistências ou permissões corrompidas de um usuário recriando sua conta de forma limpa e idêntica.
+              <strong>Objetivo:</strong> Resolver inconsistências ou permissões
+              corrompidas de um usuário recriando sua conta de forma limpa e
+              idêntica.
             </p>
             <ol className="list-decimal list-inside space-y-1 pl-1">
-              <li>Pesquise pelo nome/e-mail ou insira o <strong>ID do Usuário</strong>.</li>
-              <li>Revise as permissões e dados no painel da direita.</li>
-              <li>Clique em <strong>Iniciar Clonagem</strong> e confirme a operação. <em>(Ação irreversível)</em>.</li>
+              <li>
+                Pesquise pelo nome/e-mail ou insira o{" "}
+                <strong>ID do Usuário</strong>.
+              </li>
+              <li>
+                Revise as permissões e, opcionalmente, baixe o{" "}
+                <strong>Backup JSON</strong> preventivo.
+              </li>
+              <li>
+                Clique em <strong>Iniciar Clonagem</strong> e confirme a
+                operação. <em>(Ação irreversível, auditada automaticamente)</em>.
+              </li>
             </ol>
           </div>
         }
@@ -479,8 +493,12 @@ export default function Cloner() {
           aria-modal="true"
           aria-labelledby="clone-modal-title"
           aria-describedby="clone-modal-desc"
+          onClick={() => setIsConfirmOpen(false)}
         >
-          <div className="bg-card text-card-foreground border border-border rounded-xl shadow-xl w-full max-w-md overflow-hidden scale-in duration-200">
+          <div
+            className="bg-card text-card-foreground border border-border rounded-xl shadow-xl w-full max-w-md overflow-hidden scale-in duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="p-6">
               <h3
                 id="clone-modal-title"
@@ -496,7 +514,7 @@ export default function Cloner() {
                 className="text-sm text-muted-foreground mb-4"
               >
                 Você está prestes a clonar a conta de{" "}
-                <strong>{selectedUser.fullName}</strong> (
+                <strong>{getFullName(selectedUser)}</strong> (
                 {selectedUser.username}).
               </p>
 
@@ -523,16 +541,18 @@ export default function Cloner() {
               <div className="flex justify-end gap-3">
                 <Button
                   ref={cancelBtnRef}
+                  type="button"
                   variant="secondary"
                   onClick={() => setIsConfirmOpen(false)}
                 >
                   Cancelar
                 </Button>
                 <Button
+                  type="button"
                   variant="destructive"
                   onClick={() => {
                     setIsConfirmOpen(false);
-                    executeClone(selectedUser);
+                    void executeClone(selectedUser);
                   }}
                   className="font-semibold"
                 >

@@ -1,7 +1,7 @@
 import { useApkSearch } from "./useApkSearch";
 import { SearchForm } from "./SearchForm";
 import { ResultsTable } from "./ResultsTable";
-import { LogPanel } from "./LogPanel";
+import { LogPanel } from "../../components/shared/LogPanel";
 import { ManualViewer } from "../../components/ManualViewer";
 
 export default function ApkFinder() {

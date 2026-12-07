@@ -9,7 +9,8 @@ import { Card, CardHeader, CardTitle, CardContent } from "../../components/ui/ca
 import { Input } from "../../components/ui/input";
 import { Button } from "../../components/ui/button";
 import { ManualViewer } from "../../components/ManualViewer";
-import * as XLSX from "xlsx";
+import { exportRecordsToExcel } from "../../utils/xlsx";
+import { api } from "../../api";
 
 const PAGE_SIZE = 10;
 
@@ -61,8 +62,15 @@ export function IncidentsListTool() {
       const matchesStatus =
         statusFilter === "ALL" || (inc.status || "OPEN") === statusFilter;
 
+      const normEnv = (inc.environment || "").toLowerCase();
       const matchesEnv =
-        envFilter === "ALL" || inc.environment === envFilter;
+        envFilter === "ALL" ||
+        (envFilter === "PRODUCTION" &&
+          (normEnv.includes("prod") || normEnv === "production")) ||
+        (envFilter === "STAGING" &&
+          (normEnv.includes("homolog") || normEnv.includes("staging"))) ||
+        (envFilter === "DEVELOPMENT" &&
+          (normEnv.includes("desenv") || normEnv.includes("dev")));
 
       return matchesSearch && matchesStatus && matchesEnv;
     });
@@ -100,12 +108,12 @@ export function IncidentsListTool() {
       };
     });
 
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.json_to_sheet(dataToExport);
-    XLSX.utils.book_append_sheet(wb, ws, "Chamados e Atividades");
-
     const dateStr = new Date().toISOString().slice(0, 10);
-    XLSX.writeFile(wb, `relatorio_chamados_mdm_${dateStr}.xlsx`);
+    void exportRecordsToExcel({
+      rows: dataToExport,
+      sheetName: "Chamados e Atividades",
+      fileName: `relatorio_chamados_mdm_${dateStr}.xlsx`,
+    });
   };
 
   const handleChangeStatus = async (
@@ -348,6 +356,7 @@ export function IncidentsListTool() {
         onClose={() => setSelectedIncident(null)}
         onChangeStatus={handleChangeStatus}
         onAddComment={handleAddComment}
+        currentUsername={api.getUsername() || "Analista de Suporte"}
       />
 
       <ManualViewer

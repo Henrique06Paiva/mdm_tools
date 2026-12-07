@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Download, Play, Pause, Square, RotateCcw } from "lucide-react";
 import { api } from "../../api";
 import {
@@ -16,6 +17,7 @@ import {
   TableRow,
 } from "../../components/ui/table";
 import { Badge } from "../../components/ui/badge";
+import { LocalPaginationBar } from "../../components/shared/LocalPaginationBar";
 import type { ColumnConfig, TerminalRow } from "./useFetcher";
 
 interface ProgressPanelProps {
@@ -52,6 +54,18 @@ export function ProgressPanel({
   stats,
   tableRows,
 }: ProgressPanelProps) {
+  const [uiPage, setUiPage] = useState(1);
+  const itemsPerPage = 50;
+  const maxUiPage = Math.ceil(tableRows.length / itemsPerPage) || 1;
+  const currentUiPage = Math.min(uiPage, maxUiPage);
+  const startIndex = (currentUiPage - 1) * itemsPerPage;
+  const slicedRows = tableRows.slice(startIndex, startIndex + itemsPerPage);
+
+  const handleReset = () => {
+    resetProcess();
+    setUiPage(1);
+  };
+
   const percentage =
     stats.totalItems > 0
       ? Math.min(100, Math.round((stats.processedItems / stats.totalItems) * 100))
@@ -91,7 +105,7 @@ export function ProgressPanel({
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={resetProcess}
+                  onClick={handleReset}
                   className="border-border hover:bg-muted cursor-pointer"
                   aria-label="Limpar Histórico"
                 >
@@ -213,8 +227,8 @@ export function ProgressPanel({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {tableRows.map((row, idx) => (
-                <TableRow key={idx}>
+              {slicedRows.map((row, idx) => (
+                <TableRow key={`${row.id}-${startIndex + idx}`}>
                   {columns.filter((c) => c.enabled).map((col) => {
                     const val = row[col.id];
                     if (col.id === "powerText") {
@@ -285,7 +299,7 @@ export function ProgressPanel({
                   })}
                 </TableRow>
               ))}
-              {tableRows.length === 0 && (
+              {slicedRows.length === 0 && (
                 <TableRow>
                   <TableCell
                     colSpan={columns.filter((c) => c.enabled).length || 1}
@@ -298,6 +312,13 @@ export function ProgressPanel({
             </TableBody>
           </Table>
         </div>
+
+        <LocalPaginationBar
+          totalItems={tableRows.length}
+          currentPage={currentUiPage}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setUiPage}
+        />
       </CardContent>
     </Card>
   );
