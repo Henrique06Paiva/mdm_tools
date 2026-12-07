@@ -1,150 +1,98 @@
 # MDM Hub Tools — Documentação Técnica
 
-> **Versão:** 1.6.0 | **Stack:** React 19 + TypeScript + Vite 8 + Tailwind CSS v4
+> **Versão:** 1.9.0 | **Stack:** React 19 + TypeScript 6 (`strict`) + Vite 8 (Rolldown) + Tailwind CSS v4 + Vitest 4
 
 ---
 
 ## 1. Visão Geral
 
-**MDM Hub Tools** é uma aplicação web corporativa de alta performance desenvolvida pela **Amazonas Inovare Tecnologia** para operações de gerenciamento em massa, diagnósticos avançados e gestão padronizada de chamados operacionais para plataformas MDM (Mobile Device Management).
+**MDM Hub Tools** é uma plataforma web corporativa desenvolvida pela **Amazonas Inovare Tecnologia** para operações de gerenciamento em massa, diagnósticos avançados, auditoria operacional e gestão padronizada de chamados e bugs para ambientes MDM (*Mobile Device Management*).
 
-A aplicação centraliza a comunicação com a API do MDM Hub (`api.gateway.mdm-hub.com`) e o backend Supabase, permitindo que analistas e administradores realizem operações em lote e auditorias de incidentes com agilidade e confiabilidade.
+A aplicação integra os microsserviços do MDM Gateway (`api.gateway.mdm-hub.com`) ao backend Supabase (banco relacional + Storage), garantindo execução controlada em lote com cancelamento imediato (`AbortController`), trilha de auditoria imutável e isolamento por escopo de corporação.
 
 ### Principais Módulos
 
-| Módulo | Solução / Propósito |
-|---|---|
-| **Inspecionar Versões (Checker)** | Auditoria e comparação em lote de firmware, pacotes e status de conexão. |
-| **Busca de APKs (ApkFinder)** | Localização ágil de links diretos de download de instaladores cadastrados. |
-| **Deleção em Massa (Deleter)** | Inativação e remoção definitiva de terminais via planilha. |
-| **Force Data em Massa (Forcer)** | Envio de comandos em lote para forçar sincronização imediata dos dispositivos. |
-| **Exportador de Terminais (Fetcher)** | Extração estruturada de terminais por corporação/filial com exportação em Excel. |
-| **Clonar Usuário (Cloner)** | Duplicação de perfis de acesso e permissões entre contas. |
-| **Histórico & Auditoria** | Rastreabilidade e consulta detalhada de operações executadas. |
-| **Gestão de Chamados (Incidents)** | Registro padronizado com os 6 campos obrigatórios e upload/paste de evidências. |
-| **Bugs Conhecidos (Bugs Hub)** | Catalogação de causas raízes e deduplicação de chamados correlacionados. |
+| Módulo | Rota | Propósito |
+|---|---|---|
+| **Central Operacional (Home)** | `#/home` | Busca rápida de ferramentas, atalhos `Alt+1..4` e healthcheck do Gateway. |
+| **Inspecionar Versões (Checker)** | `#/checker` | Auditoria em lote de versões de apps, energia e telemetria com concorrência controlada. |
+| **Busca de APKs (ApkFinder)** | `#/apk` | Localização ágil de instaladores cadastrados por corporação com exportação Excel. |
+| **Deleção em Massa (Deleter)** | `#/deleter` | Inativação e remoção controlada de terminais sem vínculo de grupo via planilha. |
+| **Force Data em Massa (Forcer)** | `#/forcer` | Envio de comandos em lote para forçar sincronização imediata dos dispositivos. |
+| **Exportador de Terminais (Fetcher)** | `#/fetcher` | Extração paginada de terminais (com enriquecimento opcional de IMEI) para `.xlsx`. |
+| **Clonar Usuário (Cloner)** | `#/cloner` | Recriação assistida de contas ACL com validação prévia, backup JSON e auditoria. |
+| **Histórico & Auditoria** | `#/history` | Consulta multi-tenant de relatórios persistidos e logs de ações críticas. |
+| **Gestão de Chamados (Incidents)** | `#/incidents` / `#/incidents_list` | Registro padronizado (Root), upload de evidências no Storage e feed estilo Jira. |
+| **Bugs Conhecidos (Bugs Hub)** | `#/bugs_hub` / `#/bugs_list` | Catálogo de causas-raiz (Root), soluções de contorno e deduplicação de chamados. |
 
 ---
 
-## 2. Arquitetura do Sistema
-
-```
-MDM Hub Tools (SPA React 19)
-│
-├── Autenticação (JWT Bearer Token / Multi-tenant)
-│   └── POST /api-acl/authentication/login
-│
-├── Módulos de Automação MDM (api.gateway.mdm-hub.com)
-│   ├── Checker   → GET /api-eqp/equipment + GET /api-eqp/equipment-application-historic/{id}
-│   ├── ApkFinder → GET /api-application/application + GET /api-application/application/{id}
-│   ├── Deleter   → GET /api-eqp/equipment + PATCH /api-eqp/equipment/{id} + DELETE /api-eqp/equipment/{id}
-│   ├── Forcer    → POST /api-eqp/device-data/device/{serial}/force-data
-│   ├── Fetcher   → GET /api-report/equipment + GET /api-eqp/device-data/device/{serial}
-│   └── Cloner    → POST /api-acl/user
-│
-└── Módulos de Chamados e Auditoria (Supabase)
-    ├── Incidents → Supabase Database (Tabela bug_incidents)
-    ├── Bugs Hub  → Supabase Database (Tabela known_bugs)
-    └── Histórico → Supabase Database (Tabela operations_history)
-```
-
----
-
-## 3. Padrões de Design e UI/UX (v1.6.0)
-
-A versão 1.6.0 introduz uma renovação completa de UI/UX baseada no **Tailwind CSS v4** e tokens de alta ergonomia:
-
-* **Paleta Azul Cobalto Enterprise:** Alto contraste e legibilidade com acentos dinâmicos (`Light Mode: oklch(46% 0.24 260)` e `Dark Mode: oklch(62% 0.22 255)`).
-* **Sidebar Expandida (280px):** Menu lateral largo e claro com ícones de 17px, texto em 14px e badges informativos discretos.
-* **Layout Widescreen Resiliente:** Área útil ampliada para `max-w-6xl` sem espaço vazio ocioso.
-* **Manuais no Rodapé:** O bloco `Instruções & Ajuda` fica recolhido no final de cada tela, mantendo o topo focado na ação operacional.
-* **Tabelas Responsivas:** Envelopadas em wrappers com `overflow-x-auto` e scroll horizontal interno.
-* **Mobile Floating Bar:** Barra flutuante renderizada via `createPortal` anexada ao `document.body`, contornando limitações de empilhamento CSS.
-
----
-
-## 4. Estrutura do Projeto
+## 2. Arquitetura e Segurança
 
 ```
 mdm_tools/
+├── .github/workflows/ci.yml      — Pipeline CI (Lint + Vitest + Strict Build)
+├── supabase_schema.sql           — DDL completo (Tabelas, Índices, RLS append-only e Storage Buckets)
 ├── src/
-│   ├── main.tsx                  — Ponto de entrada da aplicação
-│   ├── App.tsx                   — Shell principal, sidebar e roteamento de abas
-│   ├── ThemeContext.tsx          — Gestor de tema claro/escuro
-│   ├── api.ts                    — Camada de API singleton para MDM Gateway
-│   ├── index.css                 — Design system e tokens de estilo CSS
+│   ├── main.tsx                  — Ponto de entrada React 19
+│   ├── App.tsx                   — Shell principal, lazy-loading por rota (#/aba), sidebar e mobile Portal
+│   ├── api.ts                    — Cliente HTTP com validação de exp JWT, fail-closed ACL, AbortSignal e retry seletivo (5xx/429)
+│   ├── supabase.ts               — Inicialização segura do cliente Supabase
+│   ├── index.css                 — Design system Azul Cobalto (Tailwind v4 + WCAG 2.2 Reduced Motion)
 │   ├── components/
-│   │   ├── Login.tsx             — Tela de login corporativa
-│   │   ├── ManualViewer.tsx      — Componente de manual/ajuda no rodapé
-│   │   ├── ReleaseNotes.tsx      — Central de notas de versão
-│   │   ├── FeedbackModal.tsx     — Modal de feedback
-│   │   └── ui/                   — Biblioteca de componentes base (shadcn/ui style)
-│   ├── data/
-│   │   └── releaseNotes.ts       — Registro cronológico de releases
-│   ├── services/
-│   │   └── supabaseService.ts    — Cliente e serviços Supabase
-│   └── tools/
-│       ├── Home/                 — Dashboard inicial
-│       ├── Checker/              — Inspeção de versões
-│       ├── ApkFinder/            — Busca de APKs
-│       ├── Deleter/              — Deleção em massa
-│       ├── Forcer/               — Sincronização em massa
-│       ├── Fetcher/              — Exportador de terminais
-│       ├── Cloner/               — Clonador de usuários
-│       ├── History/              — Auditoria de operações
-│       ├── Incidents/            — Gestão e abertura de chamados
-│       └── Bugs/                 — Catálogo de bugs conhecidos
-├── index.html
-├── vite.config.ts
-├── tsconfig.app.json
-└── package.json
+│   │   ├── Login.tsx             — Login corporativo e modal acessível de renovação de sessão
+│   │   ├── FeedbackModal.tsx     — Canal de feedback persistido no Supabase / Webhook configurável
+│   │   ├── ReleaseNotesButton.tsx— Modal flutuante de novidades da versão
+│   │   ├── SystemTour.tsx        — Tour guiado interativo
+│   │   ├── shared/               — Componentes compartilhados (LogPanel, LocalPaginationBar)
+│   │   └── ui/                   — Primitivos UI (Button, Card, Input, Badge, Table, Toaster)
+│   ├── hooks/
+│   │   └── useOperationLogs.ts   — Hook unificado de logs operacionais com limite de memória
+│   ├── utils/
+│   │   ├── audit.ts              — Registro de auditoria com truncamento preventivo de payloads
+│   │   ├── batchTracker.ts       — Monitor global de lotes ativos (proteção contra saída/reload acidental)
+│   │   ├── bugsService.ts        — CRUD de bugs conhecidos com retry automático contra colisão de código
+│   │   ├── equipment.ts          — Normalização tipada de equipamentos, grupos, seriais e telemetria
+│   │   ├── evidences.ts          — Upload validado de evidências para o bucket Supabase Storage
+│   │   ├── incidentsService.ts   — CRUD de chamados, datas flexíveis e proteção contra lost updates em comentários
+│   │   ├── reports.ts            — Persistência de relatórios Excel no Supabase Storage
+│   │   └── xlsx.ts               — Importação dinâmica (code-split) e segura de planilhas Excel/CSV
+│   └── tools/                    — Módulos de negócio carregados sob demanda (React.lazy)
+└── vite.config.ts                — Code splitting otimizado via Rolldown (Vite 8)
 ```
 
 ---
 
-## 5. Tecnologias e Dependências
-
-| Pacote | Versão | Propósito |
-|---|---|---|
-| `react` / `react-dom` | ^19.2.8 | Framework e renderizador UI |
-| `vite` | ^8.1.5 | Bundler de alta velocidade com compilador Oxc |
-| `tailwindcss` / `@tailwindcss/vite` | ^4.3.3 | Estilização utilitária de última geração |
-| `@supabase/supabase-js` | ^2.110.8 | Persistência de auditoria e chamados |
-| `lucide-react` | ^1.25.0 | Conjunto de ícones vetoriais |
-| `xlsx` | ^0.18.5 | Processamento e exportação de planilhas Excel |
-| `typescript` | ~6.0.3 | Tipagem estática rigorosa |
-
----
-
-## 6. Scripts Disponíveis
+## 3. Scripts Disponíveis
 
 ```bash
-# Iniciar ambiente de desenvolvimento (HMR ativo)
+# Ambiente de desenvolvimento com HMR
 npm run dev
 
-# Compilar TypeScript e gerar bundle de produção
-npm run build
-
-# Executar linter ESLint
+# Verificação estática de código (ESLint 10)
 npm run lint
 
-# Visualizar o build de produção localmente
-npm run preview
+# Execução da suíte de testes automatizados (Vitest + Testing Library)
+npm test
+
+# Build de produção (TypeScript strict + Vite 8 Rolldown code-splitting)
+npm run build
 ```
 
 ---
 
-## 7. Variáveis de Ambiente
+## 4. Variáveis de Ambiente
 
-Crie ou atualize o arquivo `.env` na raiz do projeto:
+Copie `.env.example` para `.env` na raiz do projeto:
 
 ```env
 VITE_API_BASE_URL=https://api.gateway.mdm-hub.com
 VITE_API_TENANT=portal
 VITE_SUPABASE_URL=https://seu-projeto.supabase.co
-VITE_SUPABASE_ANON_KEY=sua-chave-anonima
+VITE_SUPABASE_ANON_KEY=sua-publishable-key-aqui
+VITE_FEEDBACK_ENDPOINT=
 ```
 
 ---
 
-_Documentação técnica atualizada — v1.6.0 — Amazonas Inovare Tecnologia._
+_Documentação técnica atualizada — v1.9.0 — Amazonas Inovare Tecnologia._

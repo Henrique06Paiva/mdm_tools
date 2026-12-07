@@ -24,7 +24,7 @@ describe("incidents helper functions", () => {
     });
 
     it("should fallback to raw value if not found", () => {
-      expect(formatIncidentStatus("UNKNOWN" as any)).toBe("UNKNOWN");
+      expect(formatIncidentStatus("UNKNOWN")).toBe("UNKNOWN");
     });
 
     it("should default to Aberto if value is falsy", () => {

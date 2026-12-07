@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { formatBugSeverity, formatBugStatus } from "../bugs";
+import {
+  formatBugSeverity,
+  formatBugStatus,
+  type BugSeverity,
+  type BugStatus,
+} from "../bugs";
 
 describe("bugs helper functions", () => {
   describe("formatBugSeverity", () => {
@@ -20,7 +25,9 @@ describe("bugs helper functions", () => {
     });
 
     it("should fallback to raw value if not found", () => {
-      expect(formatBugSeverity("UNKNOWN" as any)).toBe("UNKNOWN");
+      expect(formatBugSeverity("UNKNOWN" as unknown as BugSeverity)).toBe(
+        "UNKNOWN",
+      );
     });
 
     it("should default to empty string if value is falsy", () => {
@@ -55,7 +62,9 @@ describe("bugs helper functions", () => {
     });
 
     it("should fallback to raw value if not found", () => {
-      expect(formatBugStatus("UNKNOWN" as any)).toBe("UNKNOWN");
+      expect(formatBugStatus("UNKNOWN" as unknown as BugStatus)).toBe(
+        "UNKNOWN",
+      );
     });
 
     it("should default to empty string if value is falsy", () => {
