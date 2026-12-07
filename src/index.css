@@ -239,6 +239,23 @@
   animation: shake 0.4s ease both;
 }
 
+/* ── WCAG 2.2: Focus Not Obscured & Reduced Motion ─────── */
+:focus {
+  scroll-margin-top: 80px;
+  scroll-margin-bottom: 96px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* ── Mobile Bottom Navigation ───────────────────────────── */
 @media (max-width: 767px) {
   .mobile-bottom-nav {

@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import {
   Smartphone,
   Package,
@@ -19,7 +19,8 @@ import {
   PlusCircle,
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
-import { CONFIG } from "../../api";
+import { api, CONFIG } from "../../api";
+import { releaseNotesData } from "../../data/releaseNotes";
 
 export type ToolTabType =
   | "home"
@@ -53,6 +54,125 @@ interface ToolDefinition {
   service: string;
 }
 
+const ALL_TOOLS: readonly ToolDefinition[] = [
+  // Chamados e Incidentes
+  {
+    id: "incidents",
+    title: "Novo Chamado",
+    category: "support",
+    tag: "Registro",
+    service: "Supabase / N1-N3",
+    description:
+      "Abertura padronizada com validação de campos, evidências e vínculo a bugs.",
+    icon: AlertCircle,
+    shortcut: "Alt+1",
+  },
+  {
+    id: "incidents_list",
+    title: "Lista de Chamados",
+    category: "support",
+    tag: "Triagem",
+    service: "Supabase / N1-N3",
+    description:
+      "Consulta consolidada com filtros rápidos por corporação, prioridade e status.",
+    icon: ListFilter,
+    shortcut: "Alt+2",
+  },
+  {
+    id: "bugs_hub",
+    title: "Cadastrar Bug",
+    category: "support",
+    tag: "Registro",
+    service: "Base de Conhecimento",
+    description:
+      "Cadastro de falhas sistêmicas com código automático e instruções de contorno.",
+    icon: PlusCircle,
+    shortcut: "Alt+3",
+  },
+  {
+    id: "bugs_list",
+    title: "Lista de Bugs Conhecidos",
+    category: "support",
+    tag: "Catálogo",
+    service: "Base de Conhecimento",
+    description:
+      "Consulta, edição de causas-raiz, acompanhamento e exportação para Excel (.xlsx).",
+    icon: Bug,
+    shortcut: "Alt+4",
+  },
+  // Automações MDM
+  {
+    id: "checker",
+    title: "Inspecionar Versões",
+    category: "automation",
+    tag: "Auditoria",
+    service: "api-eqp & api-report",
+    description:
+      "Comparação em lote de versões de apps instalados, firmware e telemetria.",
+    icon: Smartphone,
+  },
+  {
+    id: "apk",
+    title: "Busca de APKs",
+    category: "automation",
+    tag: "Repositório",
+    service: "api-application",
+    description:
+      "Localização de versões cadastradas e geração de links diretos para download.",
+    icon: Package,
+  },
+  {
+    id: "deleter",
+    title: "Deleção em Massa",
+    category: "automation",
+    tag: "Batch .xlsx",
+    service: "api-eqp",
+    description:
+      "Inativação e remoção permanente de terminais por planilha ou lista de seriais.",
+    icon: Trash2,
+  },
+  {
+    id: "forcer",
+    title: "Force Data em Massa",
+    category: "automation",
+    tag: "Sincronização",
+    service: "api-eqp (Force)",
+    description:
+      "Envio de comandos em lote para forçar sincronização imediata dos aparelhos.",
+    icon: RefreshCw,
+  },
+  {
+    id: "fetcher",
+    title: "Exportador de Terminais",
+    category: "automation",
+    tag: "Relatório .xlsx",
+    service: "api-eqp",
+    description:
+      "Extração estruturada de todo o parque da corporação para arquivo Excel.",
+    icon: List,
+  },
+  {
+    id: "cloner",
+    title: "Clonar Usuário",
+    category: "automation",
+    tag: "Gestão ACL",
+    service: "api-acl",
+    description:
+      "Duplicação e recriação de perfis de acesso para resolução de permissões.",
+    icon: UserCheck,
+  },
+  {
+    id: "history",
+    title: "Histórico & Auditoria",
+    category: "automation",
+    tag: "Logs & Trilha",
+    service: "Supabase Logs",
+    description:
+      "Rastreabilidade de execuções em lote e consulta de ações executadas.",
+    icon: HistoryIcon,
+  },
+];
+
 export default function Home({
   username,
   onNavigate,
@@ -60,129 +180,34 @@ export default function Home({
   isRootUser = false,
 }: HomeProps) {
   const [search, setSearch] = useState("");
+  const [gatewayStatus, setGatewayStatus] = useState<
+    "checking" | "online" | "offline"
+  >("checking");
 
-  const allTools: ToolDefinition[] = [
-    // Chamados e Incidentes
-    {
-      id: "incidents",
-      title: "Novo Chamado",
-      category: "support",
-      tag: "Registro",
-      service: "Supabase / N1-N3",
-      description:
-        "Abertura padronizada com validação de campos, evidências e vínculo a bugs.",
-      icon: AlertCircle,
-      shortcut: "Alt+1",
-    },
-    {
-      id: "incidents_list",
-      title: "Lista de Chamados",
-      category: "support",
-      tag: "Triagem",
-      service: "Supabase / N1-N3",
-      description:
-        "Consulta consolidada com filtros rápidos por corporação, Prioridade e status.",
-      icon: ListFilter,
-      shortcut: "Alt+2",
-    },
-    {
-      id: "bugs_hub",
-      title: "Cadastrar Bug",
-      category: "support",
-      tag: "Registro",
-      service: "Base de Conhecimento",
-      description:
-        "Cadastro de falhas sistêmicas com código automático e instruções de contorno.",
-      icon: PlusCircle,
-      shortcut: "Alt+3",
-    },
-    {
-      id: "bugs_list",
-      title: "Lista de Bugs Conhecidos",
-      category: "support",
-      tag: "Catálogo",
-      service: "Base de Conhecimento",
-      description:
-        "Consulta, edição de causas-raiz, acompanhamento e exportação para Excel (.xlsx).",
-      icon: Bug,
-      shortcut: "Alt+4",
-    },
-    // Automações MDM
-    {
-      id: "checker",
-      title: "Inspecionar Versões",
-      category: "automation",
-      tag: "Auditoria",
-      service: "api-eqp & api-report",
-      description:
-        "Comparação em lote de versões de apps instalados, firmware e telemetria.",
-      icon: Smartphone,
-    },
-    {
-      id: "apk",
-      title: "Busca de APKs",
-      category: "automation",
-      tag: "Repositório",
-      service: "api-application",
-      description:
-        "Localização de versões cadastradas e geração de links diretos para download.",
-      icon: Package,
-    },
-    {
-      id: "deleter",
-      title: "Deleção em Massa",
-      category: "automation",
-      tag: "Batch .xlsx",
-      service: "api-eqp",
-      description:
-        "Inativação e remoção permanente de terminais por planilha ou lista de seriais.",
-      icon: Trash2,
-    },
-    {
-      id: "forcer",
-      title: "Force Data em Massa",
-      category: "automation",
-      tag: "Sincronização",
-      service: "api-eqp (Force)",
-      description:
-        "Envio de comandos em lote para forçar sincronização imediata dos aparelhos.",
-      icon: RefreshCw,
-    },
-    {
-      id: "fetcher",
-      title: "Exportador de Terminais",
-      category: "automation",
-      tag: "Relatório .xlsx",
-      service: "api-report",
-      description:
-        "Extração estruturada de todo o parque da corporação para arquivo Excel.",
-      icon: List,
-    },
-    {
-      id: "cloner",
-      title: "Clonar Usuário",
-      category: "automation",
-      tag: "Gestão ACL",
-      service: "api-acl",
-      description:
-        "Duplicação e recriação de perfis de acesso para resolução de permissões.",
-      icon: UserCheck,
-    },
-    {
-      id: "history",
-      title: "Histórico & Auditoria",
-      category: "automation",
-      tag: "Logs & Trilha",
-      service: "Supabase Logs",
-      description:
-        "Rastreabilidade de execuções em lote e consulta de ações executadas.",
-      icon: HistoryIcon,
-    },
-  ];
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    api
+      .checkGatewayHealth(controller.signal)
+      .then((ok) => {
+        if (active) setGatewayStatus(ok ? "online" : "offline");
+      })
+      .catch(() => {
+        if (active) setGatewayStatus("offline");
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, []);
 
-  // Filtra por permissão (root) e por busca de texto
+  const currentVersion =
+    (
+      releaseNotesData.find((item) => item.isLatest) || releaseNotesData[0]
+    )?.version || "v1.9.0";
+
   const filteredTools = useMemo(() => {
-    return allTools.filter((tool) => {
+    return ALL_TOOLS.filter((tool) => {
       if (tool.category === "support" && !isRootUser) return false;
       if (!search.trim()) return true;
       const q = search.toLowerCase();
@@ -193,7 +218,7 @@ export default function Home({
         tool.service.toLowerCase().includes(q)
       );
     });
-  }, [allTools, isRootUser, search]);
+  }, [isRootUser, search]);
 
   const supportGroup = filteredTools.filter((t) => t.category === "support");
   const automationGroup = filteredTools.filter(
@@ -205,13 +230,37 @@ export default function Home({
       {/* Barra Superior Minimalista de Status e Sessão */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border/40">
         <div className="space-y-1">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-lg sm:text-xl font-bold tracking-tight text-foreground font-mono">
               Central Operacional
             </h1>
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[11px] font-mono font-medium">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Gateway Ativo</span>
+            <div
+              role="status"
+              aria-live="polite"
+              className={`flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono font-medium border ${
+                gatewayStatus === "online"
+                  ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                  : gatewayStatus === "offline"
+                    ? "bg-destructive/10 border-destructive/20 text-destructive"
+                    : "bg-muted border-border/50 text-muted-foreground"
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  gatewayStatus === "online"
+                    ? "bg-emerald-500 animate-pulse"
+                    : gatewayStatus === "offline"
+                      ? "bg-destructive"
+                      : "bg-muted-foreground animate-pulse"
+                }`}
+              />
+              <span>
+                {gatewayStatus === "online"
+                  ? "Gateway Ativo"
+                  : gatewayStatus === "offline"
+                    ? "Gateway Indisponível"
+                    : "Verificando Gateway..."}
+              </span>
             </div>
           </div>
 
@@ -243,6 +292,7 @@ export default function Home({
 
         <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
           <Button
+            type="button"
             onClick={onStartTour}
             variant="ghost"
             size="sm"
@@ -254,14 +304,16 @@ export default function Home({
         </div>
       </div>
 
-      {/* Campo de Busca Rápida (Estilo Command Palette) */}
+      {/* Campo de Busca Rápida */}
       <div className="relative">
         <Search
           size={14}
+          aria-hidden="true"
           className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
         />
         <input
-          type="text"
+          type="search"
+          aria-label="Buscar ferramenta"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Buscar ferramenta por nome, serviço ou palavra-chave..."
@@ -269,6 +321,8 @@ export default function Home({
         />
         {search && (
           <button
+            type="button"
+            aria-label="Limpar busca"
             onClick={() => setSearch("")}
             className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded cursor-pointer"
           >
@@ -281,9 +335,10 @@ export default function Home({
       {filteredTools.length === 0 ? (
         <div className="py-12 text-center bg-card rounded-xl border border-border/40">
           <p className="text-xs sm:text-sm text-muted-foreground font-mono">
-            Nenhuma ferramenta encontrada para "{search}".
+            Nenhuma ferramenta encontrada para &ldquo;{search}&rdquo;.
           </p>
           <Button
+            type="button"
             variant="ghost"
             size="sm"
             onClick={() => setSearch("")}
@@ -341,19 +396,19 @@ export default function Home({
         <div className="flex items-center gap-1.5">
           <Activity size={12} className="text-primary/70" />
           <span>
-            Microserviços: api-eqp · api-report · api-application · api-acl ·
+            Microsserviços: api-eqp · api-report · api-application · api-acl ·
             supabase
           </span>
         </div>
         <div>
-          <span>MDM Support Hub v1.6</span>
+          <span>MDM Hub Tools {currentVersion}</span>
         </div>
       </div>
     </div>
   );
 }
 
-// Linha de Ferramenta Minimalista e Direta
+// Linha de Ferramenta com elemento <button> nativo acessível (WCAG 4.1.2)
 function ToolRow({
   tool,
   onNavigate,
@@ -364,21 +419,14 @@ function ToolRow({
   const Icon = tool.icon;
 
   return (
-    <div
+    <button
+      type="button"
       onClick={() => onNavigate(tool.id)}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onNavigate(tool.id);
-        }
-      }}
-      className="group flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 sm:px-4 sm:py-3 hover:bg-muted/30 cursor-pointer transition-colors"
+      className="w-full text-left group flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 sm:px-4 sm:py-3 hover:bg-muted/30 focus-visible:outline-none focus-visible:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring cursor-pointer transition-colors"
     >
       <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
         <div className="text-muted-foreground group-hover:text-primary transition-colors shrink-0 mt-0.5 sm:mt-0">
-          <Icon size={16} />
+          <Icon size={16} aria-hidden="true" />
         </div>
 
         <div className="min-w-0 flex-1 space-y-0.5 sm:space-y-0 sm:flex sm:items-center sm:gap-3">
@@ -397,15 +445,21 @@ function ToolRow({
         </div>
       </div>
 
-      <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 self-stretch sm:self-center pl-7 sm:pl-0">
+      <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 self-stretch sm:self-center pl-7 sm:pl-0">
+        {tool.shortcut && (
+          <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground bg-muted/50 border border-border/50 rounded">
+            {tool.shortcut}
+          </kbd>
+        )}
         <span className="text-[11px] font-mono text-muted-foreground/60">
           {tool.service}
         </span>
         <ArrowUpRight
           size={14}
+          aria-hidden="true"
           className="text-muted-foreground/40 group-hover:text-primary group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all"
         />
       </div>
-    </div>
+    </button>
   );
 }

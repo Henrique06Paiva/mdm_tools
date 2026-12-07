@@ -46,6 +46,7 @@ export default function ReleaseNotesButton() {
     <>
       {/* Botão Flutuante (posicionado alinhado ao botão de feedback) */}
       <button
+        type="button"
         onClick={() => setIsOpen(true)}
         title={`Novidades da versão ${latestRelease.version}`}
         aria-label="Notas de Versão"
@@ -61,6 +62,9 @@ export default function ReleaseNotesButton() {
           onClick={() => setIsOpen(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="release-notes-modal-title"
             className="bg-card text-card-foreground border border-border/80 w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
@@ -75,12 +79,16 @@ export default function ReleaseNotesButton() {
                     {latestRelease.date}
                   </span>
                 </div>
-                <h3 className="text-base font-semibold text-foreground leading-snug pt-1">
+                <h3
+                  id="release-notes-modal-title"
+                  className="text-base font-semibold text-foreground leading-snug pt-1"
+                >
                   {latestRelease.title}
                 </h3>
               </div>
 
               <button
+                type="button"
                 onClick={() => setIsOpen(false)}
                 className="text-muted-foreground hover:text-foreground hover:bg-muted/60 p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 -mr-1 -mt-1"
                 aria-label="Fechar modal"

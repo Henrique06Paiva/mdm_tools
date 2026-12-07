@@ -66,7 +66,12 @@ export default function Login({
   /* ── Overlay (sessão expirada) ─────────────────────────── */
   if (isOverlay) {
     return (
-      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-background/80 backdrop-blur-md px-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="session-expired-title"
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-background/80 backdrop-blur-md px-4"
+      >
         <div
           className="w-full max-w-[400px] rounded-xl border border-border/60 bg-card shadow-2xl overflow-hidden"
           style={{
@@ -79,7 +84,10 @@ export default function Login({
               <Lock size={15} className="text-destructive" />
             </div>
             <div>
-              <p className="text-sm font-semibold text-foreground">
+              <p
+                id="session-expired-title"
+                className="text-sm font-semibold text-foreground"
+              >
                 Sessão Expirada
               </p>
               <p className="text-[11px] text-muted-foreground">
@@ -137,9 +145,12 @@ export default function Login({
                   />
                   <button
                     type="button"
+                    aria-label={
+                      showPassword ? "Ocultar senha" : "Visualizar senha"
+                    }
                     onClick={() => setShowPassword(!showPassword)}
                     disabled={loading}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                   >
                     {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
                   </button>
@@ -223,21 +234,21 @@ export default function Login({
 
         <div className="relative z-10 space-y-5">
           <h2 className="text-3xl font-black text-primary-foreground leading-tight tracking-tight">
-            Gestao de dispositivos,
+            Gestão de dispositivos,
             <br />
             <span className="text-primary-foreground/75 font-extrabold">
               sem complexidade.
             </span>
           </h2>
           <p className="text-sm text-primary-foreground/70 leading-relaxed max-w-xs">
-            Automacoes em lote, inspecao de versoes, exportacao de dados e
-            controle de chamados - tudo em um so lugar.
+            Automações em lote, inspeção de versões, exportação de dados e
+            controle de chamados — tudo em um só lugar.
           </p>
         </div>
 
         <div className="relative z-10">
           <div className="flex items-center gap-4">
-            {["MDM", "Automacao", "Diagnostico"].map((tag) => (
+            {["MDM", "Automação", "Diagnóstico"].map((tag) => (
               <span
                 key={tag}
                 className="text-[11px] font-semibold text-primary-foreground/55 uppercase tracking-widest"
@@ -341,6 +352,9 @@ export default function Login({
                 />
                 <button
                   type="button"
+                  aria-label={
+                    showPassword ? "Ocultar senha" : "Visualizar senha"
+                  }
                   onClick={() => setShowPassword(!showPassword)}
                   disabled={loading}
                   title={showPassword ? "Ocultar senha" : "Visualizar senha"}
